@@ -1502,8 +1502,9 @@ class SFTPServerManager(QObject):
             # 続けると、上限を入れても正規の接続が入れなくなる
             transport.banner_timeout = self.banner_timeout_seconds
             transport.auth_timeout = self.auth_timeout_seconds
-            # 黙って消えた相手のセッションを終わらせる（keepalive_seconds を参照）
-            transport.set_keepalive(self.keepalive_seconds)
+            # 鍵交換が済むまでの期限（受け付けから。下の待ちを参照）
+            kex_deadline = (time.monotonic() + self.banner_timeout_seconds
+                            + self.auth_timeout_seconds)
             transport.add_server_key(self.host_key)
             
             # SFTP サブシステムを登録する。
@@ -1527,9 +1528,25 @@ class SFTPServerManager(QObject):
                 notify=lambda message, ip=client_addr[0]:
                     self._emit_activity(ip, message))
             
-            # SSHネゴシエーション開始
-            transport.start_server(server=server)
-            
+            # SSHネゴシエーション開始。鍵交換にも受け付けからの期限を持たせる。
+            # paramiko は相手の KEXINIT を処理した時点で handshake の時計を止め、
+            # バナーの期限は 1 回の受信ごとに数え直すので、そこで黙る・少しずつ
+            # 送る相手は切られず、枠を握り続ける
+            negotiated = threading.Event()
+            transport.start_server(event=negotiated, server=server)
+            while (not negotiated.wait(0.1) and transport.is_active()
+                   and not stop_event.is_set()
+                   and time.monotonic() < kex_deadline):
+                pass
+            if not negotiated.is_set() or not transport.is_active():
+                # 失敗の扱いは、待つ形の start_server と同じ（下の except が記録する）
+                raise (transport.get_exception()
+                       or paramiko.SSHException("Negotiation failed."))
+            # 黙って消えた相手のセッションを終わらせる（keepalive_seconds を参照）。
+            # 鍵交換が済んでから入れる。途中（相手の NEWKEYS 待ち）で送ろうと
+            # すると受信が止まり、相手が後から NEWKEYS を送っても繋がらない
+            transport.set_keepalive(self.keepalive_seconds)
+
             # 認証が済むまでは auth_timeout_seconds を期限に待つ。paramiko の
             # サーバー側は auth_timeout を見ないので、鍵交換の直後から 20 秒を
             # 数えると、認証に 20 秒より長く掛かった正規の相手を期限より前に切る
