@@ -304,11 +304,20 @@ class MIBResolver:
                     cache_data = json.load(f)
                     cached_files = cache_data.get('files', {})
                     cached_mibs = cache_data.get('mibs', {})
+                # 外から書き換えられて files / mibs の型が違うキャッシュは、
+                # 読めないキャッシュと同じく作り直す。素通りさせると下の
+                # .get が例外になり、内蔵の名前まで毎回解決できなくなる
+                if not (isinstance(cached_files, dict)
+                        and isinstance(cached_mibs, dict)
+                        and all(isinstance(k, str) and isinstance(v, str)
+                                for k, v in cached_mibs.items())):
+                    raise ValueError('mib_cache.json has an unexpected shape')
                 if (cache_data.get('parser') != MIB_PARSER_VERSION
                         or cache_data.get('custom') != custom_fingerprint):
                     cache_needs_update = True
             except:
                 cached_files = {}
+                cached_mibs = {}
                 cache_needs_update = True
         else:
             cached_files = {}
