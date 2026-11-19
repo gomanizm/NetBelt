@@ -80,9 +80,13 @@ class PortCheckThread(QThread):
         cmd.exe だけで、孫プロセスがパイプを持ち続けるため、戻るのは孫が
         終わってから（実測: timeout=2 で 14 秒）。shell=True が付けていた
         「コンソール窓を隠す」は CREATE_NO_WINDOW で代える。
+
+        既定のコードページで読めないバイト（ANSI と OEM が違う Windows の
+        見出しやプロセス名）は置き換え文字にする。厳密に復号すると読み取り
+        スレッドが止まって出力が None になり、取れた結果まで捨てていた。
         """
         return subprocess.check_output(
-            cmd, text=True, stderr=subprocess.STDOUT,
+            cmd, text=True, errors="replace", stderr=subprocess.STDOUT,
             timeout=self.COMMAND_TIMEOUT_SECONDS,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     
