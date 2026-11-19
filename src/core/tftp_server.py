@@ -1,5 +1,6 @@
 """TFTP サーバー（RFC1350 + RFC2347/2348 オプション）。QObject 非依存の TFTPServer と、
 UI 通知用の TFTPServerManager(QObject) の2層構成。"""
+import errno
 import os
 import socket
 import struct
@@ -83,6 +84,19 @@ def _is_transient_recv_error(e):
 
 def _err(sock, addr, code, msg):
     sock.sendto(struct.pack("!HH", OP_ERROR, code) + msg.encode() + b"\x00", addr)
+
+
+def _peer_reason(e):
+    """転送の失敗を相手へ返すときの理由。この PC のパスを載せない。
+
+    str(e) は open() のパス（ルート配下の絶対パス）を含むので、認証の無い相手へ
+    そのまま返すとルートの場所やユーザー名が分かる。C の errno を持つものは
+    その説明（Permission denied など）だけ、それ以外は固定の文にする
+    """
+    if (isinstance(e, OSError) and getattr(e, "winerror", None) is None
+            and e.errno in errno.errorcode):
+        return os.strerror(e.errno)
+    return "Transfer failed"
 
 
 class _ServerStopped(Exception):
@@ -577,7 +591,7 @@ class TFTPServer:
                           (filename, "アップロードがタイムアウト", "upload"))
         except (OSError, struct.error) as e:
             try:
-                _err(xs, addr, 0, str(e))   # 可能ならクライアントへ ERROR 応答（未定義エラーコード0）
+                _err(xs, addr, 0, _peer_reason(e))   # 可能ならクライアントへ ERROR 応答（未定義エラーコード0）
             except Exception:
                 pass                         # xs 自体が原因のエラーなら送信も失敗しうる。二次例外は無視
             self.on_event("protocol_error", addr[0],
@@ -864,7 +878,7 @@ class TFTPServer:
             self.on_event("protocol_error", addr[0],
                           (filename, "ダウンロードがタイムアウト", "download"))
         except (OSError, struct.error) as e:
-            try: _err(xs, addr, 0, str(e))
+            try: _err(xs, addr, 0, _peer_reason(e))
             except Exception: pass
             self.on_event("protocol_error", addr[0],
                           (filename, "ダウンロード失敗: %s" % e, "download"))
