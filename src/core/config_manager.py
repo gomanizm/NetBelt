@@ -310,14 +310,25 @@ def _import_legacy_known_hosts_unlocked(new_dir):
             elif entry_id not in known:
                 added.append(line)
         if added:
+            # 今の known_hosts は生のバイト列のまま残し、引き継ぐ行だけを
+            # 後ろへ足す。読み直した文字列で書き直すと、NetBelt が既定の
+            # 文字コード（cp932）で保存した日本語名が U+FFFD に潰れ、
+            # その機器が「未知」に戻る（実測）。BOM は剥がし、末尾に改行が
+            # 無ければ足す（引き継ぐ行がつながらないように）
+            kept = new_kh.read_bytes() if new_kh.exists() else b""
+            if kept.startswith(b"\xef\xbb\xbf"):
+                kept = kept[3:]
+            if kept and not kept.endswith(b"\n"):
+                kept += b"\n"
             # 本体を直接開くと、その瞬間に切り詰められる。同階層へ書いて
             # から os.replace で差し替える（差し替えは不可分）。
             fd, tmp_path = tempfile.mkstemp(
                 dir=str(new_dir), prefix=new_kh.name + ".", suffix=".tmp")
             try:
-                with os.fdopen(fd, 'w', encoding='utf-8', newline="\n") as f:
-                    for line in current + added:
-                        f.write(line + "\n")
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(kept)
+                    for line in added:
+                        f.write(line.encode("utf-8") + b"\n")
                     f.flush()
                     os.fsync(f.fileno())
                 os.replace(tmp_path, str(new_kh))
