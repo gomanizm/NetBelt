@@ -56,6 +56,17 @@ class NoticesHomepageTest(unittest.TestCase):
         ])
         self.assertEqual(self.gen.homepage_of(dist), "https://example.com/repo")
 
+    def test_each_home_label_wins_over_earlier_changelog(self):
+        # urllib3・charset-normalizer は Code、idna は Source に頼って配布元が決まる
+        for label in ("homepage", "Home", "Source", "Repository", "code"):
+            with self.subTest(label=label):
+                dist = _FakeDist([
+                    ("Name", "fakepkg"),
+                    ("Project-URL", "Changelog, https://example.com/changes"),
+                    ("Project-URL", label + ", https://example.com/x"),
+                ])
+                self.assertEqual(self.gen.homepage_of(dist), "https://example.com/x")
+
     def test_first_project_url_without_known_label(self):
         dist = _FakeDist([
             ("Name", "fakepkg"),
