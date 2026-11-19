@@ -131,9 +131,33 @@ class TelnetConnection(QObject):
 
             # ソケット作成と接続。AF_INET 固定だと名前解決も IPv4 に限られ、
             # IPv6 の接続先が getaddrinfo の失敗として断られていた（SSH は
-            # 繋がる）。名前解決の結果を IPv4/IPv6 とも順に試す
-            sock = socket.create_connection((self.host, self.port),
-                                            timeout=10)
+            # 繋がる）。名前を自分で解決し、1.3.4 と同じく IPv4 の結果が
+            # あればそれだけを、無ければ IPv6 の結果を順に試す（OS の順の
+            # まま試すと localhost は ::1 が先になり、IPv4 だけで待つ相手へ
+            # 繋がるのが遅れ、時間切れもアドレスの数だけ伸びる）
+            infos = socket.getaddrinfo(self.host, self.port, 0,
+                                       socket.SOCK_STREAM)
+            infos = [i for i in infos if i[0] == socket.AF_INET] or infos
+            sock = None
+            last_error = None
+            for info in infos:
+                if self._disposed:
+                    # タブが閉じられた。次のアドレスへ新しく繋ぎに行かない
+                    return False
+                addr = info[4]
+                host = addr[0]
+                if len(addr) > 3 and addr[3]:
+                    # IPv6 のスコープ（fe80::1%N の N）は文字列から外れて
+                    # 返るので付け直す
+                    host = "%s%%%d" % (host, addr[3])
+                try:
+                    sock = socket.create_connection((host, addr[1]),
+                                                    timeout=10)
+                    break
+                except OSError as e:
+                    last_error = e
+            if sock is None:
+                raise last_error
             if self._disposed:
                 # 名前解決や TCP 接続を待っている間にタブが閉じられた。
                 # 待っている間は self.socket が空で dispose() が閉じる相手が
