@@ -2,8 +2,10 @@
 import base64
 import codecs
 import hashlib
+import locale
 import os
 import paramiko
+import re
 import tempfile
 import threading
 import time
@@ -199,6 +201,36 @@ def _add_other_spelling_keys(keys, host, port, written_port=None):
     return list(dict.fromkeys(used))
 
 
+def _decode_known_hosts_line(raw_line):
+    """known_hosts の 1 行（bytes）を文字列にする。
+
+    UTF-8 として読める行はそのまま UTF-8 で読む。読めない行だけ、空白・
+    タブ・カンマで区切ったかたまりごとに、UTF-8 として読めれば UTF-8、
+    読めなければ既定の文字コードで読む。NetBelt が足す行は text モード・
+    既定の文字コード（日本語の Windows では cp932）で書くので、UTF-8 だけで
+    読むと日本語の名前が U+FFFD の列になり、その機器は毎回「未知」に戻って
+    鍵が変わっても黙って受け入れていた（実測）。かたまりごとに読むのは、
+    同じ行にある UTF-8 の名前（今まで読めていたもの）を巻き込まないため。
+    """
+    try:
+        return raw_line.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    fallback = locale.getpreferredencoding(False)
+    try:
+        codecs.lookup(fallback)
+    except LookupError:
+        # Python の知らない名前なら、今までどおり UTF-8 の置き換えで読む
+        return raw_line.decode("utf-8", errors="replace")
+    parts = []
+    for part in re.split(rb"([ \t,]+)", raw_line):
+        try:
+            parts.append(part.decode("utf-8"))
+        except UnicodeDecodeError:
+            parts.append(part.decode(fallback, errors="replace"))
+    return "".join(parts)
+
+
 def _iter_known_hosts_lines(path):
     """known_hosts を paramiko と同じ読み方で 1 行ずつ見る。
 
@@ -230,7 +262,7 @@ def _iter_known_hosts_lines(path):
         raw = raw[len(codecs.BOM_UTF8):]
     for lineno, raw_line in enumerate(raw.split(b"\n"), 1):
         raw_line = raw_line.rstrip(b"\r")
-        text = raw_line.decode("utf-8", errors="replace").strip()
+        text = _decode_known_hosts_line(raw_line).strip()
         if not text or text.startswith("#"):
             continue
         try:
