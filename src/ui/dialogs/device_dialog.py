@@ -196,8 +196,9 @@ class DeviceDialog(QDialog):
         # 落ちる。値は消さない（保存済みの機器を開いただけで変えない）。
         self.port_edit.setEnabled(protocol != "console")
 
-        if protocol == "console":
-            self.host_edit.setPlaceholderText("例: COM1 または /dev/ttyUSB0")
+        # 例は console 用。ほかへ戻したら消す（SSH の接続先に COM を案内しない）
+        self.host_edit.setPlaceholderText(
+            "例: COM1 または /dev/ttyUSB0" if protocol == "console" else "")
 
     def _apply_default_port(self, protocol: str):
         """そのプロトコルの既定ポートを入れる
