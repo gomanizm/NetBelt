@@ -90,6 +90,38 @@ class MibCacheWrongShapeTest(unittest.TestCase):
     def test_mibs_with_a_number_value_is_rebuilt(self):
         self._assert_recovers(mibs={ACME_OID: 5})
 
+    def _listdir_failure_message(self, **changes):
+        """形の違うキャッシュで mibs フォルダの一覧が失敗したときの出力。"""
+        resolver = self._resolver()
+        self._tamper_cache(**changes)
+        mibs_dir = os.path.join(self.exe_dir, "mibs")
+        real_listdir = os.listdir
+
+        def listdir(path="."):
+            if os.path.normcase(os.path.abspath(path)) == \
+                    os.path.normcase(os.path.abspath(mibs_dir)):
+                raise PermissionError(13, "Access is denied", path)
+            return real_listdir(path)
+
+        out = io.StringIO()
+        with mock.patch("os.listdir", side_effect=listdir), \
+                mock.patch("sys.stdout", out):
+            result = resolver._load_or_update_mib_cache(mibs_dir)
+        return result, out.getvalue()
+
+    def test_listdir_failure_treats_wrong_shape_like_unreadable_cache(self):
+        """形の違うキャッシュは、一覧が失敗した経路でも読めないキャッシュと
+        同じ扱いにすること（『キャッシュも古い』という誤った理由を出さない）。"""
+        for changes in ({"files": []},
+                        {"mibs": [[ACME_OID, "acmeAlarm"]]},
+                        {"mibs": {ACME_OID: 5}}):
+            with self.subTest(changes=changes):
+                result, output = self._listdir_failure_message(**changes)
+                self.assertEqual(result, {})
+                self.assertIn("一覧を取得できません", output)
+                self.assertNotIn("キャッシュも古い", output)
+                self.assertIn("キャッシュがあればその内容を使います", output)
+
     def test_a_good_cache_is_still_reused(self):
         """正しい形のキャッシュは、これまでどおり読んで使うこと。"""
         self._resolver()
