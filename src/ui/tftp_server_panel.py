@@ -197,8 +197,14 @@ class TFTPServerPanel(QWidget):
             root_directory = ""
         self.root_dir_edit.setText(root_directory if root_directory else "./tftp_root")
         _restore_port(self.port_spin, settings.get("port"))
-        self.allow_upload_check.setChecked(bool(settings.get("allow_upload", True)))
-        self.allow_download_check.setChecked(bool(settings.get("allow_download", True)))
+        # 許可の欄は真偽値と整数だけを受け付け、それ以外は許可しない側で読む。
+        # bool() だと手で書いた "false" / "no" も空でない文字列なので許可に化ける
+        allow_upload = settings.get("allow_upload", True)
+        allow_download = settings.get("allow_download", True)
+        self.allow_upload_check.setChecked(
+            bool(allow_upload) if isinstance(allow_upload, int) else False)
+        self.allow_download_check.setChecked(
+            bool(allow_download) if isinstance(allow_download, int) else False)
 
     def _on_browse_directory(self):
         """ディレクトリ参照ダイアログを表示"""
