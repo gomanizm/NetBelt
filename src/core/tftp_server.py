@@ -737,7 +737,8 @@ class TFTPServer:
                 if src != addr:
                     _err(xs, src, 5, "Unknown transfer ID")
                     deadline_tries += 1
-                    if deadline_tries > 8:
+                    # 届き続ける限り timeout の分岐へ来ないので、締切と停止もここで見る
+                    if deadline_tries > 8 or time.monotonic() >= deadline or self._stopping:
                         break
                     continue
                 if len(ack) >= 4 and struct.unpack("!H", ack[:2])[0] == OP_ERROR:
@@ -750,8 +751,8 @@ class TFTPServer:
                         and struct.unpack("!H", ack[2:4])[0] == expect_block:
                     return  # 期待 ACK 受領
                 deadline_tries += 1
-                if deadline_tries > 8:
-                    break  # 無関係パケットが続くとき暴走を防ぐ
+                if deadline_tries > 8 or time.monotonic() >= deadline or self._stopping:
+                    break  # 無関係パケットが続くとき暴走を防ぐ（締切と停止も見る）
         raise socket.timeout()
 
     def _handle_rrq(self, pkt, addr):
@@ -802,6 +803,9 @@ class TFTPServer:
                     established = True
                     self.on_event("transfer_started", addr[0], (filename, total, "download"))
                 block = 1
+                # オプション無しの RRQ は最初の DATA への ACK で確立する。
+                # 確立までの待ちには OACK の経路と同じ上限を掛ける
+                establish_give_up = time.monotonic() + self.ESTABLISH_WAIT_MAX_SECONDS
                 pending = b""
                 while True:
                     if self._stopping:
@@ -819,7 +823,8 @@ class TFTPServer:
                     else:
                         chunk = f.read(blksize)
                     try:
-                        self._send_and_wait_ack(xs, struct.pack("!HH", OP_DATA, block) + chunk, addr, block, timeout)
+                        self._send_and_wait_ack(xs, struct.pack("!HH", OP_DATA, block) + chunk, addr, block, timeout,
+                                                None if established else establish_give_up)
                     except socket.timeout:
                         if not established:
                             return  # block1 の ACK すら来ない = 孤児。黙って撤退
