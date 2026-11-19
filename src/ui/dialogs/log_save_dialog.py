@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QPushButton, QHBoxLayout
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from ui import theme
+from ui.log_export import temporary_name_prefix
 import os
 import tempfile
 
@@ -41,7 +42,7 @@ class LogSaveWorker(QThread):
 
             target = os.path.abspath(self.file_path)
             fd, tmp_path = tempfile.mkstemp(
-                prefix=os.path.basename(target) + ".", suffix=".tmp",
+                prefix=temporary_name_prefix(target), suffix=".tmp",
                 dir=os.path.dirname(target))
             with open(fd, 'w', encoding='utf-8') as f:
                 for i in range(0, total_size, chunk_size):

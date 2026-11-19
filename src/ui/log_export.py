@@ -33,6 +33,25 @@ def default_file_name(stem: str) -> str:
     return "%s_%s.txt" % (stem, datetime.now().strftime("%Y%m%d_%H%M%S"))
 
 
+def temporary_name_prefix(target: str) -> str:
+    """保存先の隣に作る一時ファイルの接頭辞（basename + "."）を返す
+
+    一時名は mkstemp で「接頭辞 + 乱数 8 文字 + ".tmp"」になる。保存先の名前が
+    NTFS の 255 単位（UTF-16）に収まっていても一時名だけが超えると、mkstemp が
+    [Errno 22] で失敗して保存できない。一時名の全体が 255 単位に収まるまで
+    basename を後ろから削る（前方は残すので、残骸の .tmp から元の名前を辿れる）。
+
+    Args:
+        target: 保存先のパス
+    """
+    base = os.path.basename(target)
+    room = 255 - len(".") - 8 - len(".tmp")
+    # BMP の外の文字は 2 単位。文字単位で削るのでサロゲートの片割れは作らない
+    while len(base.encode("utf-16-le", "surrogatepass")) // 2 > room:
+        base = base[:-1]
+    return base + "."
+
+
 def write_text_atomically(file_path: str, text: str) -> None:
     """書き切れたときだけ保存先を置き換える
 
@@ -42,7 +61,7 @@ def write_text_atomically(file_path: str, text: str) -> None:
     """
     target = os.path.abspath(file_path)
     fd, tmp_path = tempfile.mkstemp(
-        prefix=os.path.basename(target) + ".", suffix=".tmp",
+        prefix=temporary_name_prefix(target), suffix=".tmp",
         dir=os.path.dirname(target))
     try:
         with open(fd, "w", encoding="utf-8") as f:

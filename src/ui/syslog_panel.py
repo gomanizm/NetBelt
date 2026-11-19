@@ -16,6 +16,7 @@ import re
 import tempfile
 
 from core import save_defaults
+from ui.log_export import temporary_name_prefix
 
 
 def _write_text_file_atomically(filename, write_body,
@@ -40,7 +41,7 @@ def _write_text_file_atomically(filename, write_body,
     try:
         target = os.path.abspath(filename)
         fd, tmp_path = tempfile.mkstemp(
-            prefix=os.path.basename(target) + ".", suffix=".tmp",
+            prefix=temporary_name_prefix(target), suffix=".tmp",
             dir=os.path.dirname(target))
         with open(fd, 'w', encoding=encoding, newline=newline) as f:
             write_body(f)
