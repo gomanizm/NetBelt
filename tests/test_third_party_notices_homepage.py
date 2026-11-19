@@ -7,7 +7,12 @@ Home-page の欄が無いパッケージでは Project-URL から配布元を選
 """
 import email.message
 import importlib.util
+import io
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -70,6 +75,52 @@ class NoticesHomepageTest(unittest.TestCase):
     def test_no_url_at_all(self):
         dist = _FakeDist([("Name", "fakepkg")])
         self.assertEqual(self.gen.homepage_of(dist), "")
+
+
+class GeneratedOriginLineTest(unittest.TestCase):
+    """生成物の「配布元:」の行に、ラベルで選んだ URL が載ること（main() の配線）"""
+
+    DIST_INFO = "netbelt_fake_origin-1.0.dist-info"
+
+    def setUp(self):
+        self.site = tempfile.mkdtemp(prefix="netbelt-origin-")
+        self.addCleanup(shutil.rmtree, self.site, True)
+        files = {
+            self.DIST_INFO + "/METADATA":
+                "Metadata-Version: 2.1\nName: netbelt-fake-origin\nVersion: 1.0\n"
+                "License: MIT\n"
+                "Project-URL: Changelog, https://example.com/changes\n"
+                "Project-URL: Homepage, https://example.com/home\n",
+            self.DIST_INFO + "/LICENSE": "FAKE-ORIGIN-LICENSE-TEXT\n",
+        }
+        record = self.DIST_INFO + "/RECORD"
+        files[record] = "".join("%s,,\n" % p for p in sorted(files)) + record + ",,\n"
+        for path, body in files.items():
+            full = os.path.join(self.site, *path.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with io.open(full, "w", encoding="utf-8", newline="\n") as f:
+                f.write(body)
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONPATH"] = self.site
+        proc = subprocess.run([sys.executable, SCRIPT], cwd=REPO_ROOT, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if proc.returncode != 0:
+            raise AssertionError(proc.stderr.decode("utf-8", "replace"))
+        self.text = proc.stdout.decode("utf-8")
+
+    def _section(self):
+        lines = self.text.splitlines()
+        start = lines.index("netbelt-fake-origin 1.0")
+        end = start + 1
+        while end < len(lines) and lines[end] != "=" * 78:
+            end += 1
+        return lines[start:end]
+
+    def test_origin_line_uses_homepage_label(self):
+        section = self._section()
+        self.assertIn("配布元: https://example.com/home", section)
+        self.assertNotIn("配布元: https://example.com/changes", section)
 
 
 if __name__ == "__main__":
