@@ -357,6 +357,18 @@ class _CountedHandle(SFTPHandle):
         super().__init__(flags)
         self._give_back = give_back
 
+    def read(self, offset, length):
+        """ファイルの終わりでは、空の bytes ではなく SFTP_EOF を返す。
+
+        READ の応答はどちらでも同じ EOF。paramiko の check-file 拡張
+        （SFTPServer._check_file）は、空の bytes を受けると読んだ数が進まず、
+        応答を返さないまま回り続ける（接続が切れても、停止しても終わらない）
+        """
+        data = super().read(offset, length)
+        if length > 0 and isinstance(data, bytes) and not data:
+            return paramiko.sftp.SFTP_EOF
+        return data
+
     def close(self):
         try:
             super().close()
