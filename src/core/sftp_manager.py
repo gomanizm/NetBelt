@@ -1375,11 +1375,17 @@ class SFTPManager(QObject):
                             "上書きの確認を経ていないので置き換えていません。"
                             "落とした内容は %s に残っています"
                             % (os.path.basename(local_path), tmp_local))
+                    # 一時名ごと消えていたら（隔離・掃除、保存先のフォルダが
+                    # 見えなくなった、など）残っているとは言わない
+                    if os.path.exists(tmp_local):
+                        where = "落とした内容は %s に残っています" % tmp_local
+                    else:
+                        where = ("落とした内容（一時名 %s）も見つかりません。"
+                                 "落とし直してください" % tmp_local)
                     raise OSError(
-                        "保存先 '%s' へ置き換えられませんでした（%s）。"
-                        "落とした内容は %s に残っています"
+                        "保存先 '%s' へ置き換えられませんでした（%s）。%s"
                         % (os.path.basename(local_path),
-                           replace_error.strerror or replace_error, tmp_local))
+                           replace_error.strerror or replace_error, where))
                 # 予約は通知より先に外す（完了を見てすぐ落とし直しても断られない）
                 self._release_download_target(target_key)
                 # 完了通知
