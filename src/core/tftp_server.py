@@ -724,10 +724,15 @@ class TFTPServer:
                         continue  # 合意した timeout まではまだ待つ
                     break  # この試行はタイムアウト。外側 for で再送
                 except OSError as e:
-                    # 閉じたポートへ送った後の 10054 など（WRQ 側と同じ扱い）
+                    # 閉じたポートへ送った後の 10054 など（WRQ 側と同じ扱い）。
+                    # 何も受けなかったのと同じなので、締切と停止要求は timeout の
+                    # 分岐と同じに見る。素の continue では、1 秒より短い間隔で
+                    # 届き続ける限り、締切・確立前の上限・停止のどれも効かない
                     if not _is_transient_recv_error(e):
                         raise
-                    continue
+                    if time.monotonic() < deadline and not self._stopping:
+                        continue
+                    break
                 # RFC1350: 相手の TID と一致しない ACK は受理せず、送信元へ通知する
                 if src != addr:
                     _err(xs, src, 5, "Unknown transfer ID")
