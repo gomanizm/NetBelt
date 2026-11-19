@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QEvent, QModelIndex, QObject, pyqtSignal
 from PyQt6.QtGui import QStandardItemModel, QStandardItem, QIcon, QAction, QDragEnterEvent, QDropEvent
 from typing import Optional
+from core import save_defaults
 from core.sftp_manager import SFTPManager
 from ui import theme
 
@@ -893,8 +894,12 @@ class SFTPPanel(QWidget):
         download_dir = self._get_sftp_setting(
             "default_download_path",
             self.SFTP_SETTING_DEFAULTS["default_download_path"])
-        suggested = os.path.join(download_dir, file_info['name'])
-        
+        # 機器が返した名前は区切り・ドライブ指定・コロンなどを含みうるので、
+        # 既定名は 1 要素の名前に直す（機器へ頼むパスは元の名前のまま）
+        suggested = os.path.join(
+            download_dir,
+            save_defaults.safe_file_name(file_info['name'], "download"))
+
         # 上書きの確認は保存ダイアログに任せず、ここで行う。ダイアログの確認に
         # 任せると承認したかどうかが download_file へ届かず、呼ばれた時点の
         # 有無から推し量るので、確認のあと外で作られた保存先を「承認済み」と

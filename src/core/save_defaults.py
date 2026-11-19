@@ -14,6 +14,8 @@ import threading
 
 from PyQt6.QtWidgets import QMessageBox
 
+from core.safe_names import unsafe_name_reason
+
 # 覚えたフォルダの置き場所は ConfigManager が持つ
 # （settings.paths.last_save_dir。get_last_save_dir / set_last_save_dir）
 
@@ -32,6 +34,26 @@ TABLE_FILTERS = "テキスト (*.txt);;CSV (*.csv);;JSON (*.json)"
 
 # 絞り込み 1 件から拡張子を拾う（"CSV (*.csv)" -> ".csv"）
 _FILTER_EXTENSION = re.compile(r"\*(\.[A-Za-z0-9_]+)")
+
+# Windows のファイル名に使えない文字（区切り・ドライブ・ストリーム・制御文字）
+_UNSAFE_FILE_NAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe_file_name(name, fallback):
+    """機器名や機器が返した名前を、保存ダイアログの既定名（1 要素）に直す
+
+    名前をそのままフォルダと join すると、区切り・ドット 2 つ・ドライブ指定・
+    UNC でダイアログの初期フォルダが変わり、コロン・末尾のドット・予約デバイス
+    名では別の実体（代替データストリーム・別の名前・デバイス）に書かれる。
+    使えない文字は _ に置き換え、末尾のドットと空白を落とし、何も残らなければ
+    fallback を、予約デバイス名なら先頭に _ を足した名前を返す。
+    """
+    safe = _UNSAFE_FILE_NAME_CHARS.sub("_", name or "").rstrip(". ")
+    if safe in ("", ".", ".."):
+        return fallback
+    if unsafe_name_reason(safe) is not None:
+        safe = "_" + safe
+    return safe
 
 
 def _filter_extensions(selected_filter):
