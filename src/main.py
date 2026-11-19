@@ -1,5 +1,6 @@
 import sys
 import os
+import threading
 import traceback
 # PyQt6 はここで import しない。exe で PyQt6 自体の読み込みに失敗する
 # （DLL が読めない、展開が壊れた）と、ログの差し替えより前なので
@@ -108,6 +109,13 @@ def install_excepthook(log_path=None):
             sys.stderr.flush()
         except Exception:
             pass
+
+        # ダイアログを開くのは GUI スレッド（メインスレッド）だけ。QThread.run()
+        # の未捕捉例外では、PyQt がそのワーカースレッドのままここを呼ぶ。そこで
+        # ウィジェットを作ると、プロセスが落ちるか、閉じても戻らないダイアログを
+        # 抱えてスレッドが終わらなくなる。記録は上で済んでいる
+        if threading.current_thread() is not threading.main_thread():
+            return
 
         summary = "%s: %s" % (exc_type.__name__, exc_value)
         message = "予期しないエラーが発生しました。\n\n%s" % summary
