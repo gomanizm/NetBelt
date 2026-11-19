@@ -1271,7 +1271,10 @@ class TerminalWidget(QWidget):
         bg = self._colour(attr.bg, QColor(settings["background_color"]))
         if attr.reverse:
             fg, bg = bg, fg
-        fmt.setForeground(fg)
+        # 色の指定が無い太字・下線は前景色を持たせず、パレットに従わせる
+        # (焼き込むと配色を変えたとき古い文字色のまま残る)
+        if attr.fg is not None or attr.bg is not None or attr.reverse:
+            fmt.setForeground(fg)
         if attr.bg is not None or attr.reverse:
             fmt.setBackground(bg)
         if attr.bold:
