@@ -548,6 +548,10 @@ def _write_known_hosts_file(hostkeys, preserved, tmp_path):
     with open(str(tmp_path), "a") as f:
         for e in hostkeys._entries:
             f.write(e.to_line())
+        # 差し替える前にディスクへ書き出す。名前の付け替えだけが先に記録
+        # されたまま電源が落ちると、known_hosts が空や 0 埋めになりうる
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def _save_known_hosts(known_hosts_path, entry, endpoint=None):
