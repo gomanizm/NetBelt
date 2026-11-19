@@ -461,30 +461,31 @@ class TFTPServer:
                     # RFC1350: 確立後は相手の TID(IP:port) が一致するものだけ受理する。
                     # 照合しないと、同一セグメントの任意ホストが期待ブロック番号の
                     # DATA を1発撃つだけで進行中の転送へ任意データを混入させられる。
+                    # 下の 2 つは進展なし。締切と再送の数え上げは timeout と同じに
+                    # 見る（素の continue では、1 秒より短い間隔で届き続ける限り
+                    # 確立後の転送がタイムアウトしない）
                     if a != addr:
                         _err(xs, a, 5, "Unknown transfer ID")
-                        continue
+                        raise socket.timeout()
                     # 長さを見ずに unpack すると、空データグラム1発で struct.error に
                     # なり、進行中の転送が中断してしまう
                     if len(data) < 4:
-                        continue
-                except socket.timeout:
+                        raise socket.timeout()
+                except OSError as e:
+                    # 閉じたポートへ送った後の 10054 なども、何も受けなかったのと
+                    # 同じに扱う（要求して去った重複要求の敗者を失敗と誤報しない。
+                    # 照合で ERROR を返した第三者のポートが閉じていても切らない）
+                    if not isinstance(e, socket.timeout) and not _is_transient_recv_error(e):
+                        raise
                     if time.monotonic() < deadline:
                         continue  # 合意した timeout まではまだ待つ（停止確認のため小刻みに戻る）
                     retries += 1
                     if retries > self._retries:
                         if not established:
                             return  # DATA が一度も来ない = 孤児。started/error とも出さず撤退
-                        raise
+                        raise socket.timeout()
                     xs.sendto(last_ack, addr)  # 最後の ACK を再送
                     deadline = time.monotonic() + timeout
-                    continue
-                except OSError as e:
-                    # 閉じたポートへ送った後の 10054 など。何も受けなかったのと
-                    # 同じに扱う（要求して去った重複要求の敗者を失敗と誤報しない。
-                    # 照合で ERROR を返した第三者のポートが閉じていても切らない）
-                    if not _is_transient_recv_error(e):
-                        raise
                     continue
                 retries = 0
                 deadline = time.monotonic() + timeout
