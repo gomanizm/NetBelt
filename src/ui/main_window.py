@@ -3,6 +3,7 @@ from PyQt6.QtWidgets import (
     QTabWidget, QScrollArea, QLabel, QTabBar,
     QMenuBar, QMenu, QStatusBar, QMessageBox, QDialog, QToolBar
 )
+from PyQt6 import sip
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QPoint, QTimer
 from .device_tree import DeviceTree
 from .terminal_widget import TerminalWidget
@@ -1003,7 +1004,10 @@ class MainWindow(QMainWindow):
                     # 既に append_output へ接続済みのシグナルへ流す。
                     ssh.output_received.emit("\r\n接続失敗\r\n")
             except Exception as e:
-                ssh.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
+                # 接続待ちの間にタブが閉じられると接続オブジェクトは破棄済みで、
+                # emit が RuntimeError になる。捨てた接続の失敗は知らせない
+                if not sip.isdeleted(ssh):
+                    ssh.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
         
         threading.Thread(target=connect_thread, daemon=True).start()
     
