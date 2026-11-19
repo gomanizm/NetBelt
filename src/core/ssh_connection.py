@@ -1302,6 +1302,19 @@ class SSHConnection(QObject):
             # 文言は保存側が組み立てている（どちらの鍵かを含む）ので、
             # そのまま出す
             return self._fail(str(e), client, transports)
+        except paramiko.BadAuthenticationType as e:
+            # 機器がその認証方式を受け付けない（AuthenticationException の
+            # 子なので先に受ける）。パスワードの誤りと表示すると、正しい
+            # パスワードを疑って入れ直し続けることになる
+            if not self.username:
+                return self._fail(self._auth_failure_message(), client,
+                                  transports)
+            return self._fail(
+                "認証失敗: 機器が、設定した認証方式（%s）を受け付けません。"
+                "機器が受け付ける方式: %s"
+                % ("鍵" if self.ssh_key else "パスワード",
+                   ", ".join(e.allowed_types or []) or "（不明）"),
+                client, transports)
         except paramiko.AuthenticationException:
             return self._fail(self._auth_failure_message(), client, transports)
         except paramiko.BadHostKeyException:
