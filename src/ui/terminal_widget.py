@@ -1609,10 +1609,15 @@ class TerminalWidget(QWidget):
         端末では LF は「1 行下へ」であって行頭へは戻らない (戻すのは
         CR)。アプリの文言は普通の改行で書かれているので、ここで
         CRLF へ直す。直さないと案内が階段状にずれて出る。
+
+        先頭に CAN (0x18) を付ける。受信が列の途中 (終端の来ない OSC /
+        DCS / SOS・PM・APC、途中で切れた CSI) で止まっていると、案内が
+        その列の続きとして飲み込まれて画面にも記録にも出ない。CAN は
+        パーサを通常の状態へ戻すだけで、画面と記録には何も出さない。
         """
         self.append_output(device_name,
-                           text.replace("\r\n", "\n")
-                               .replace("\n", "\r\n"))
+                           "\x18" + text.replace("\r\n", "\n")
+                                        .replace("\n", "\r\n"))
 
     def append_output(self, device_name: str, text: str) -> None:
         """
