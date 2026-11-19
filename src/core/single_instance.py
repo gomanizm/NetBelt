@@ -223,6 +223,10 @@ class SingleInstanceGuard(QObject):
             # まだ窓が無い。合図を取っておき、set_window() で前へ出す
             self._pending_raise = True
             return
+        if getattr(window, "_shutting_down", False):
+            # 終了処理に入った窓は出し直さない。show() が Qt の自動終了を
+            # 取り消し、後始末を済ませた窓が動き続けてしまう
+            return
         state = window.windowState()
         if state & Qt.WindowState.WindowMinimized:
             window.setWindowState((state & ~Qt.WindowState.WindowMinimized)
