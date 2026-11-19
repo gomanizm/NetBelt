@@ -1,0 +1,220 @@
+# -*- coding: utf-8 -*-
+"""流れているダウンロードを中止したとき、ログが「中止しました」になることを検証する。
+
+何が起きていたか。DownloadThread.cancel() は中止の旗を立てた直後に
+VersionManager.abort() を呼び、abort() は下のソケットをすぐに閉じる。
+受信が次のチャンクで旗を見るより先に、閉じられたソケットの読み取りが
+失敗すると、一般の except 節が「ダウンロードエラー: Connection broken…」と
+記録していた。利用者が止めただけなのに、ログでは通信の障害に見える。
+
+本番と同じ https で確かめる（平文の http では読み取りの失敗が起きにくい）。
+127.0.0.1 の自己署名の証明書を一時フォルダに作り、テストの間だけ
+REQUESTS_CA_BUNDLE で信頼させる。中止していない本物の切断では、今までどおり
+「ダウンロードエラー」と出ることも見る。
+"""
+import datetime
+import ipaddress
+import os
+import socket
+import ssl
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, "src")
+
+ROUNDS = 20
+CANCELLED = "ダウンロードを中止しました"
+ERROR = "ダウンロードエラー"
+
+
+def _make_cert(directory):
+    """127.0.0.1 用の自己署名証明書を作り、(cert_path, key_path) を返す。"""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName(
+            [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None),
+                       critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = os.path.join(directory, "cert.pem")
+    key_path = os.path.join(directory, "key.pem")
+    with open(cert_path, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    with open(key_path, "wb") as f:
+        f.write(key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption()))
+    return cert_path, key_path
+
+
+class _TlsServer:
+    """127.0.0.1 の HTTPS サーバー。
+
+    flowing=True: 相手が切るまで本文を送り続ける。
+    flowing=False: 本文の一部だけ送って接続を切る（Content-Length に届かない）。
+    """
+
+    def __init__(self, cert, key, flowing):
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(cert, key)
+        self.flowing = flowing
+        self.stop = threading.Event()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(32)
+        self.port = self.sock.getsockname()[1]
+        self.conns = []
+        threading.Thread(target=self._accept_loop, daemon=True).start()
+
+    def _accept_loop(self):
+        while not self.stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            self.conns.append(conn)
+            threading.Thread(target=self._serve, args=(conn,),
+                             daemon=True).start()
+
+    def _serve(self, conn):
+        try:
+            conn = self.ctx.wrap_socket(conn, server_side=True)
+            self.conns.append(conn)
+            conn.recv(65536)
+            if self.flowing:
+                conn.sendall(b"HTTP/1.1 200 OK\r\n"
+                             b"Content-Length: 2000000000\r\n"
+                             b"Content-Type: application/octet-stream\r\n"
+                             b"\r\n")
+                # 少しずつ間を置いて送る。受信が次のチャンクを待っている間に
+                # 中止が来るので、abort() のソケットの閉鎖と読み取りがぶつかる
+                block = b"x" * 65536
+                while not self.stop.wait(0.002):
+                    conn.sendall(block)
+            else:
+                conn.sendall(b"HTTP/1.1 200 OK\r\n"
+                             b"Content-Length: 100000\r\n"
+                             b"Content-Type: application/octet-stream\r\n"
+                             b"\r\n" + b"x" * 1000)
+                conn.close()
+        except (OSError, ValueError):
+            pass
+
+    def url(self, name):
+        return "https://127.0.0.1:%d/%s" % (self.port, name)
+
+    def close(self):
+        self.stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        for conn in self.conns:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+class CancelLogWordingTest(unittest.TestCase):
+
+    def setUp(self):
+        import core.version_manager as vm_module
+        self.logs = []
+        patcher = mock.patch.object(
+            vm_module, "print", create=True,
+            new=lambda *a, **k: self.logs.append(
+                " ".join(str(x) for x in a)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.cert, self.key = _make_cert(tempfile.mkdtemp(prefix="nb-cert-"))
+        # 自己署名の証明書を信頼させ、プロキシの環境変数があっても
+        # 127.0.0.1 へ直接つなぐ（テストの間だけ）
+        env = mock.patch.dict(os.environ, {
+            "REQUESTS_CA_BUNDLE": self.cert,
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _manager(self):
+        from core.version_manager import VersionManager
+        mgr = VersionManager()
+        mgr.UPDATE_DIR = tempfile.mkdtemp(prefix="nb-cancel-log-")
+        return mgr
+
+    def test_cancelling_a_flowing_download_logs_cancelled_not_error(self):
+        """旗を立てて abort() しても、ログに「ダウンロードエラー」が出ないこと。"""
+        server = _TlsServer(self.cert, self.key, flowing=True)
+        self.addCleanup(server.close)
+        for i in range(ROUNDS):
+            del self.logs[:]
+            mgr = self._manager()
+            flag = {"cancel": False}
+            result = {}
+
+            def run():
+                result["path"] = mgr.download_update(
+                    server.url("a.zip"), sha256_url=server.url("a.zip.sha256"),
+                    version="9.9.9", cancel_check=lambda: flag["cancel"])
+
+            worker = threading.Thread(target=run, daemon=True)
+            worker.start()
+            deadline = time.monotonic() + 10
+            while mgr._response is None and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.assertIsNotNone(mgr._response, "受信が始まらない")
+            time.sleep(0.05)
+            # DownloadThread.cancel() と同じ順（旗 → abort()）
+            flag["cancel"] = True
+            mgr.abort()
+            worker.join(10)
+
+            self.assertFalse(worker.is_alive(), "中止しても受信が終わらない")
+            self.assertIsNone(result.get("path"))
+            self.assertEqual(os.listdir(mgr.UPDATE_DIR), [])
+            errors = [ln for ln in self.logs if ERROR in ln]
+            self.assertEqual(errors, [], "%d 回目: %r" % (i + 1, errors))
+            self.assertTrue(any(CANCELLED in ln for ln in self.logs),
+                            "%d 回目: %r" % (i + 1, self.logs))
+
+    def test_a_real_disconnect_still_logs_download_error(self):
+        """中止していないときの切断は、今までどおり「ダウンロードエラー」。"""
+        server = _TlsServer(self.cert, self.key, flowing=False)
+        self.addCleanup(server.close)
+        for cancel_check in (lambda: False, None):
+            del self.logs[:]
+            mgr = self._manager()
+            path = mgr.download_update(
+                server.url("a.zip"), sha256_url=server.url("a.zip.sha256"),
+                version="9.9.9", cancel_check=cancel_check)
+            self.assertIsNone(path)
+            self.assertEqual(os.listdir(mgr.UPDATE_DIR), [])
+            self.assertTrue(any(ERROR in ln for ln in self.logs), self.logs)
+            self.assertFalse(any(CANCELLED in ln for ln in self.logs),
+                             self.logs)
+
+
+if __name__ == "__main__":
+    unittest.main()

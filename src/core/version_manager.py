@@ -899,7 +899,12 @@ class VersionManager:
             return zip_path
         
         except Exception as e:
-            print(f"[VersionManager] ダウンロードエラー: {self._redact(e)}")
+            # 中止の abort() が下のソケットを閉じると、受信が旗を見るより先に
+            # 読み取りが失敗してここへ来る。利用者が止めただけなので障害と書かない
+            if cancel_check is not None and cancel_check():
+                print("[VersionManager] ダウンロードを中止しました")
+            else:
+                print(f"[VersionManager] ダウンロードエラー: {self._redact(e)}")
             # 受信中に切れた場合、ここまでは書きかけが残ったままだった。
             # get_pending_update_files は .zip しか拾わないので掃除にも
             # かからず、利用者が再試行しない限り temp に居座り続ける。
