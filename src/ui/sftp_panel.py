@@ -15,14 +15,19 @@ from ui import theme
 
 
 class _PlainTextDialogs(QObject):
-    """parent が開くメッセージボックス・入力ダイアログを、表示の直前に平文へ切り替える"""
+    """parent が開くメッセージボックス・入力ダイアログを、最初の組版の前に平文へ切り替える
+
+    Show では遅い。Qt はその前（setVisible の中のレイアウト）に本文を
+    リッチテキストとして組み、<img src> のパス（UNC を含む）を開く。
+    Polish は表示の準備の最初に届くので、ここで切り替える
+    """
 
     def __init__(self, parent_widget):
         super().__init__()
         self._parent_widget = parent_widget
 
     def eventFilter(self, obj, event):
-        if (event.type() == QEvent.Type.Show
+        if (event.type() == QEvent.Type.Polish
                 and isinstance(obj, (QMessageBox, QInputDialog))
                 and obj.parentWidget() is self._parent_widget):
             if isinstance(obj, QMessageBox):
@@ -920,7 +925,7 @@ class SFTPPanel(QWidget):
             overwrite = os.path.exists(local_path)
             if not overwrite:
                 break
-            reply = QMessageBox.question(
+            reply = _plain_text(QMessageBox.question,
                 self,
                 "上書き確認",
                 "'%s' が既にあります。上書きしますか？\n%s"
