@@ -8,8 +8,8 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QProgressBar, QTextEdit, QWidget, QMessageBox
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QByteArray
+from PyQt6.QtGui import QFont, QImage, QTextDocument
 from core.version_manager import (
     VersionManager, running_from_source, SOURCE_RUN_MESSAGE)
 
@@ -18,6 +18,22 @@ from core.version_manager import (
 # 破棄されると Qt はその場でプロセスを落とす（実測 0xC0000409）。ダイアログ
 # とその親の破棄に巻き込ませないよう、所有者をこちらへ移す。
 _RUNNING_DOWNLOADS = set()
+
+
+class _ReleaseNotesView(QTextEdit):
+    """リリースノートの欄。画像などの資源を読みに行かない。
+
+    本文は GitHub から来る。![x](パス) があると、ダイアログを開いただけで
+    ローカルや UNC のファイルを開いていた。空の値を返すと Qt が自分で
+    ファイルを読みに行くので、画像には 1 ピクセルの透明な画像を返す。
+    """
+
+    def loadResource(self, rtype, url):
+        if rtype == QTextDocument.ResourceType.ImageResource.value:
+            image = QImage(1, 1, QImage.Format.Format_ARGB32)
+            image.fill(0)
+            return image
+        return QByteArray()
 
 
 def quit_for_update(window=None) -> None:
@@ -212,6 +228,8 @@ class UpdateDialog(QDialog):
         new_version = self.update_info.get('version', '不明')
         
         self.version_label = QLabel(f"現在: v{current_version}  →  新規: v{new_version}")
+        # 版はリリースのタグ由来。タグの形の文字をリッチテキストとして描かない
+        self.version_label.setTextFormat(Qt.TextFormat.PlainText)
         self.version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.version_label)
         
@@ -222,7 +240,7 @@ class UpdateDialog(QDialog):
         layout.addWidget(notes_label)
         
         # リリースノート表示エリア
-        self.notes_text = QTextEdit()
+        self.notes_text = _ReleaseNotesView()
         self.notes_text.setReadOnly(True)
         # リリースノートは Markdown で書かれている。そのまま出すと
         # 見出しの # や箇条書きの - が記号のまま並んで読みにくい
