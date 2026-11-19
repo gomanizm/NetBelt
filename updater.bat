@@ -341,6 +341,9 @@ setlocal
 set "PSModulePath=%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$rc = 1; try { $fs = [IO.File]::Open($env:PS_ZIP, 'Open', 'Read', 'Read') } catch { Write-Host 'エラー:' $_.Exception.Message; exit 1 }; try { if ($env:PS_SHA) { if ((Get-FileHash -InputStream $fs -Algorithm SHA256 -ErrorAction Stop).Hash -ne $env:PS_SHA) { exit 2 } }; $env:PS_DEST = $env:PS_DEST -replace '([\[\]`])', '`$1'; Expand-Archive -LiteralPath $env:PS_ZIP -DestinationPath $env:PS_DEST -Force; $rc = 0 } catch { Write-Host 'エラー:' $_.Exception.Message } finally { $fs.Close() }; exit $rc"
 endlocal
+rem Only exit code 2 means a hash mismatch. 3 or more comes from cmd itself
+rem (9009: powershell not found, 216: cannot start it), not from the check.
+if errorlevel 3 goto :zip_expand_failed
 if errorlevel 2 goto :zip_sha_mismatch
 if errorlevel 1 goto :zip_expand_failed
 goto :zip_expanded
