@@ -109,11 +109,12 @@ class SingleInstanceGuard(QObject):
             lock.setStaleLockTime(0)
             taken = lock.tryLock(0)
             if (not taken
-                    and lock.error() == QLockFile.LockError.LockFailedError
-                    and lock.getLockInfo()[1] == os.getpid()):
-                # 異常終了で残った錠の PID を、PID の再利用で自分が引き継いだ。
-                # QLockFile は自分自身を持ち主と読むので、古い錠として外す。
-                # 同じプロセスの別の guard が今持っている錠なら、持ち主の
+                    and lock.error() == QLockFile.LockError.LockFailedError):
+                # QLockFile は、錠の PID を同じ名前の生きているプロセス（自分・
+                # onefile の起動部など）が引き継いだ錠や、中身の読めない錠・
+                # 別のホストの錠を古いと判定しない。誰も持っていなければ消せる
+                # ので、PID によらず古い錠として外すのを 1 回試す。持ち主が
+                # 生きている錠（同じプロセスの別の guard を含む）は、持ち主の
                 # ハンドルが開いたままなので Windows では削除が失敗し
                 # （実測: removeStaleLockFile は False）、取り直しも断られる
                 lock.removeStaleLockFile()
