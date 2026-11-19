@@ -306,7 +306,14 @@ class TFTPServer:
         self._unfinished = [w for w in self._unfinished if w.is_alive()]
         return list(self._unfinished)
 
+    # 待受が読み捨てた一過性の受信エラーを、件数のまとめとして書く間隔（秒）
+    RECV_ERROR_LOG_INTERVAL = 60.0
+
     def _serve(self):
+        # 読み捨てるたびに 1 行書くと、凍結 exe ではログファイルが際限なく伸びる。
+        # 最初の 1 件だけそのまま書き、以後は数えて間隔ごとにまとめて書く
+        ignored = 0
+        logged_at = None
         while self._running:
             try:
                 pkt, addr = self._sock.recvfrom(65535)
@@ -318,7 +325,17 @@ class TFTPServer:
                 if isinstance(e, OSError) and _is_transient_recv_error(e):
                     # 断りの返事（_refuse）が閉じたポートへ向かった等。ここで
                     # 抜けると待受だけが終わり、is_running は True のまま残る
-                    print("[TFTP] listener: ignoring receive error: %s" % e)
+                    now = time.monotonic()
+                    if logged_at is None:
+                        print("[TFTP] listener: ignoring receive error: %s" % e)
+                        logged_at = now
+                    else:
+                        ignored += 1
+                        if now - logged_at >= self.RECV_ERROR_LOG_INTERVAL:
+                            print("[TFTP] listener: ignored %d more receive errors"
+                                  " (last: %s)" % (ignored, e))
+                            ignored = 0
+                            logged_at = now
                     continue
                 # 回復できない。起動中のままに見せず、マネージャーへ知らせる
                 self._running = False
