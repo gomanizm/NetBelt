@@ -465,7 +465,11 @@ class TFTPServer:
                     # 見る（素の continue では、1 秒より短い間隔で届き続ける限り
                     # 確立後の転送がタイムアウトしない）
                     if a != addr:
-                        _err(xs, a, 5, "Unknown transfer ID")
+                        # 第三者へ送れなくても（経路が無いなど）、相手との転送は切らない
+                        try:
+                            _err(xs, a, 5, "Unknown transfer ID")
+                        except OSError:
+                            pass
                         raise socket.timeout()
                     # 長さを見ずに unpack すると、空データグラム1発で struct.error に
                     # なり、進行中の転送が中断してしまう
@@ -736,7 +740,11 @@ class TFTPServer:
                     break
                 # RFC1350: 相手の TID と一致しない ACK は受理せず、送信元へ通知する
                 if src != addr:
-                    _err(xs, src, 5, "Unknown transfer ID")
+                    # 第三者へ送れなくても（経路が無いなど）、相手との転送は切らない
+                    try:
+                        _err(xs, src, 5, "Unknown transfer ID")
+                    except OSError:
+                        pass
                     deadline_tries += 1
                     # 届き続ける限り timeout の分岐へ来ないので、締切と停止もここで見る
                     if deadline_tries > 8 or time.monotonic() >= deadline or self._stopping:
