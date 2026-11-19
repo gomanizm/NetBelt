@@ -394,6 +394,23 @@ class _WriteHandle(_CountedHandle):
             self._open_writers.discard(self)
 
 
+def _resolve_real_path(path):
+    """os.path.realpath を呼ぶ。入力に無い \\\\?\\ が付いて返ったら最大 2 回やり直す。
+
+    realpath（ntpath）は、まだ無いパスを調べている間に途中のフォルダが別の接続に
+    作られると、失敗の理由が 1 回目と確かめの 2 回目で変わり、\\\\?\\ 付きのまま
+    返す。それをルートとの前方一致で比べると、ルート配下の正しいパスを断る。
+    やり直せばフォルダはもうあるので理由がそろい、realpath 自身の確かめを通って
+    接頭辞が外れる。外れなかったものは今までどおり閉じ込めの判定に任せる
+    """
+    real = os.path.realpath(path)
+    for _ in range(2):
+        if path.startswith("\\\\?\\") or not real.startswith("\\\\?\\"):
+            break
+        real = os.path.realpath(path)
+    return real
+
+
 class SFTPServerHandler(SFTPServerInterface):
     """SFTP サーバーハンドラー"""
     
@@ -507,8 +524,8 @@ class SFTPServerHandler(SFTPServerInterface):
             check_relative_path(relative)
         except ValueError:
             raise IOError("Access denied") from None
-        root_real = os.path.realpath(self.root_dir)
-        real_path = os.path.realpath(os.path.join(root_real, relative))
+        root_real = _resolve_real_path(self.root_dir)
+        real_path = _resolve_real_path(os.path.join(root_real, relative))
 
         # セキュリティチェック: ルートディレクトリ外へのアクセスを防ぐ。
         # 接頭辞は join(root, '') で作る。root がドライブ直下（'D:\\'）だと
