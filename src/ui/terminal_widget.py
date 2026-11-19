@@ -2390,13 +2390,15 @@ class TerminalWidget(QWidget):
                 if answer != QMessageBox.StandardButton.Ok:
                     return
 
-            # デフォルトのファイル名を生成（機器名_日時.log）
+            # デフォルトのファイル名を生成（機器名_日時.log）。機器名の
+            # / \ : などは _ にする（初期フォルダが変わる・ストリームに書く）
+            from core import save_defaults
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            default_filename = f"{tab_name}_{timestamp}.log"
+            default_filename = save_defaults.safe_file_name(
+                f"{tab_name}_{timestamp}.log", f"{timestamp}.log")
 
             # ファイル保存ダイアログを表示。前回保存した場所を覚えていれば
             # そこから、無ければこれまでどおり cwd/logs から始める
-            from core import save_defaults
             file_path, selected_filter = QFileDialog.getSaveFileName(
                 self,
                 "ログファイル保存",
@@ -2466,13 +2468,15 @@ class TerminalWidget(QWidget):
             )
             return
         
-        # デフォルトのファイル名を生成（機器名_日時.log）
+        # デフォルトのファイル名を生成（機器名_日時.log）。機器名の記号は
+        # 全ログ保存と同じく _ にする
+        from core import save_defaults
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        default_filename = f"{tab_name}_{timestamp}.log"
+        default_filename = save_defaults.safe_file_name(
+            f"{tab_name}_{timestamp}.log", f"{timestamp}.log")
 
         # ファイル保存ダイアログを表示。エクスポートと同じ「前回保存した場所」
         # を使う（利用者にとってはどちらもログファイルの置き場所）
-        from core import save_defaults
         file_path, selected_filter = QFileDialog.getSaveFileName(
             self,
             "ログ記録ファイル選択",
