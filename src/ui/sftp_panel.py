@@ -64,6 +64,9 @@ class SFTPPanel(QWidget):
     # 答えるまで終了が止まるうえ、そのとき接続は既に切ってある。
     _closing = False
 
+    # エラーの文面を表示に使う上限（文字数。_on_error）
+    ERROR_DISPLAY_LIMIT = 500
+
     # settings.sftp の既定値。src/resources/default_config.json に合わせてある
     SFTP_SETTING_DEFAULTS = {
         "default_download_path": "./downloads",
@@ -633,6 +636,12 @@ class SFTPPanel(QWidget):
         Args:
             error_message: エラーメッセージ
         """
+        # 機器の STATUS の文はいくらでも長くなりうる。そのまま出すと組版で
+        # GUI が止まり、折り返さない下の表示がパネルの最小幅を広げる
+        if len(error_message) > self.ERROR_DISPLAY_LIMIT:
+            error_message = "%s…（以下 %s 文字を省略）" % (
+                error_message[:self.ERROR_DISPLAY_LIMIT],
+                format(len(error_message) - self.ERROR_DISPLAY_LIMIT, ","))
         self.progress_bar.setVisible(False)
         if self._manager_is_live():
             self.status_label.setText(f"エラー: {error_message}")
