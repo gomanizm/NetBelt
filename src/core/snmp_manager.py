@@ -72,6 +72,54 @@ def _guard_notification_receiver(engine, receiver):
         b"", receiver.SUPPORTED_PDU_TYPES, guarded_process_pdu)
 
 
+def _request_pdu_types():
+    return (rfc1905.GetRequestPDU.tagSet, rfc1905.GetNextRequestPDU.tagSet,
+            rfc1905.GetBulkRequestPDU.tagSet, rfc1905.SetRequestPDU.tagSet)
+
+
+def _discard_requests(engine):
+    """Trap の待ち受けへ届いた要求 PDU（GET・GETNEXT・GETBULK・SET）の控えを放す
+
+    受け手の無い PDU は rfc3412 の receive_message で unknownPDUHandler の
+    経路に入り、v1/v2c の prepare_response_message は MP の控えを取り出した
+    あと nonReportable で抜けて securityStateReference を放さない。コミュニ
+    ティのセキュリティモデルの控え（期限切れなし）が 1 通ごとに 1 件残り、
+    受信を止めるまで増え続けた（7.1.28〜7.1.31 で実測）。受け手を登録し、
+    v1/v2c は応答を作らずに控えだけ放す（応答しないのは今までどおり）。
+    v3 は今までどおり pysnmp に snmpUnknownPDUHandlers の Report を返させる。
+    pysnmp の形が違っても例外は外へ出さない（受信を止めない）。
+    """
+    def discard_request(snmp_engine, mp_model, security_model, security_name,
+                        security_level, context_engine_id, context_name,
+                        pdu_version, pdu, max_size, state_reference):
+        try:
+            mp = snmp_engine.message_processing_subsystems[mp_model]
+            if int(mp_model) in (0, 1):
+                cached = mp._cache.pop_by_state_reference(state_reference)
+                snmp_engine.security_models[cached["securityModel"]] \
+                    .release_state_information(cached["securityStateReference"])
+                return
+            (counter,) = (snmp_engine.message_dispatcher.mib_instrum_controller
+                          .get_mib_builder().import_symbols(
+                              "__SNMP-MPD-MIB", "snmpUnknownPDUHandlers"))
+            counter.syntax += 1
+            domain, address, message = mp.prepare_response_message(
+                snmp_engine, mp_model, security_model, security_name,
+                security_level, context_engine_id, context_name, pdu_version,
+                pdu, max_size, state_reference,
+                {"errorIndication": errind.unknownPDUHandler,
+                 "oid": counter.name, "val": counter.syntax})
+            snmp_engine.transport_dispatcher.send_message(message, domain, address)
+        except Exception:
+            pass
+
+    try:
+        engine.message_dispatcher.register_context_engine_id(
+            b"", _request_pdu_types(), discard_request)
+    except Exception:
+        pass    # 登録できなくても Trap の受信は続ける（控えが残る今の動きに戻るだけ）
+
+
 try:
     from .mib_resolver import get_resolver
 except Exception:
@@ -988,6 +1036,7 @@ class SNMPTrapReceiver(QThread):
             self._register_observer()
             _guard_notification_receiver(self._engine, ntfrcv.NotificationReceiver(
                 self._engine, self._on_notification))
+            _discard_requests(self._engine)
             return True
         except Exception as e:
             self._close_engine()
@@ -1310,6 +1359,12 @@ class SNMPTrapReceiver(QThread):
         sock, self._socket = self._socket, None
         self._transport = None
         if engine is not None:
+            # bind() で足した要求 PDU の受け手を外す
+            try:
+                engine.message_dispatcher.unregister_context_engine_id(
+                    b"", _request_pdu_types())
+            except Exception:
+                pass
             # トランスポートを閉じ（ソケットの close はループを回したときに
             # 実行される）、ディスパッチャのタイマを取り消す
             _close_dispatcher(engine)
