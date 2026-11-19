@@ -120,7 +120,8 @@ class LogRecordingDialog(QDialog):
         組み立て、24 時間を超えたぶんは hours へ繰り上げる。
         """
         elapsed = datetime.now() - self.start_time
-        total_seconds = int(elapsed.total_seconds())
+        # 記録中に時計が開始時刻より前へ戻ると差が負になる。負は出さない
+        total_seconds = max(0, int(elapsed.total_seconds()))
         hours = total_seconds // 3600
         minutes = (total_seconds % 3600) // 60
         seconds = total_seconds % 60
