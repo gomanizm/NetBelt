@@ -158,6 +158,21 @@ class _ExclusiveFTPServer(_PyFTPServer):
         super().set_reuse_addr()   # Windows 以外の SO_REUSEADDR はそのまま
         set_exclusive_bind(self.socket)
 
+    def _map_len(self):
+        # 認証に失敗した制御接続は auth_failed_timeout（3 秒）のあいだ
+        # socket_map から外れる（ソケットは開いたまま）。数えないと、そのあいだに
+        # 足された接続が max_cons を超えて受け付けられ、外れていた接続が戻ると
+        # select の上限（Windows は 512 本）を超えて待ち受けが止まる。
+        # 外れている分（ip_map の件数と socket_map の制御接続の件数の差）も数える。
+        # ip_map は pyftpdlib の内部なので、無い・形が違うときは元の数え方に戻る
+        count = super()._map_len()
+        try:
+            in_map = sum(1 for h in list(self.ioloop.socket_map.values())
+                         if isinstance(h, FTPHandler))
+            return count + max(0, len(self.ip_map) - in_map)
+        except (AttributeError, TypeError):
+            return count
+
 
 class FTPServerManager(QObject):
     started = pyqtSignal()
