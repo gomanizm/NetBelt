@@ -444,6 +444,10 @@ class PortCheckerGUI(QMainWindow):
         
         self.check_listening_btn = QPushButton("UDP一覧")
         self.check_listening_btn.clicked.connect(lambda: self.run_check("listening"))
+        # 押すと選んでいるプロトコルの一覧を出すので、文言もそれに合わせる
+        self.tcp_radio.toggled.connect(
+            lambda tcp: self.check_listening_btn.setText(
+                "TCP一覧" if tcp else "UDP一覧"))
         button_row2.addWidget(self.check_listening_btn)
         
         button_layout.addLayout(button_row2)
