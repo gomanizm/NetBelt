@@ -257,6 +257,12 @@ class KnownHostsLocaleNameOwnLoaderTest(unittest.TestCase):
             HOST.encode("utf-8") + b"," + OTHER_HOST.encode("cp932")
             + tail.encode("ascii") + b"\r\n",
         }
+        # 欄の区切りがタブの行でも、名前のかたまりを分けて読むこと
+        cases["utf-8 name + cp932 note, TAB-separated"] = (
+            HOST.encode("utf-8") + b"\t"
+            + self.key_a.get_name().encode("ascii") + b"\t"
+            + self.key_a.get_base64().encode("ascii") + b"\t"
+            + "予備機".encode("cp932") + b"\r\n")
         for title, data in cases.items():
             with self.subTest(title):
                 keys = self._load(COMMENT + data)
@@ -264,6 +270,16 @@ class KnownHostsLocaleNameOwnLoaderTest(unittest.TestCase):
                                      "UTF-8 の名前が読めなくなった")
                 if "comma" in title:
                     self.assertIsNotNone(keys.lookup(OTHER_HOST))
+
+    def test_chunk_readable_in_neither_encoding_does_not_break_loading(self):
+        """UTF-8 でも既定の文字コードでも読めないかたまりがあっても、読み込みが例外にならないこと。"""
+        # EUC-JP の「大阪」は UTF-8 としても cp932 としても読めない
+        data = (self._line("192.0.2.1", self.key_c).encode("ascii")
+                + self._line("192.0.2.2", self.key_a).encode("ascii")[:-2]
+                + b" " + "大阪".encode("euc_jp") + b"\r\n")
+        keys = self._load(data)
+        self.assertIsNotNone(keys.lookup("192.0.2.1"))
+        self.assertIsNotNone(keys.lookup("192.0.2.2"))
 
     def test_ascii_and_utf8_and_cp932_only_files_read_the_names(self):
         """ASCII の名前・UTF-8 だけのファイル・cp932 だけのファイルの名前を読むこと。"""

@@ -418,7 +418,9 @@ def _load_known_hosts_into_client(client, path, broken):
     2 乗で重くなる（実測: 交互に 2,000 行で 6.5 秒。この間 known_hosts の錠を
     握ったまま）。読み方は paramiko のままなので、NetBelt が既定の文字コード
     （日本語の Windows では cp932）で保存した日本語のホスト名も今までどおり
-    読める（UTF-8 で読む自前のローダでは文字化けして「未知」に戻る。実測）。
+    読める（自前のローダも、UTF-8 として読めないかたまりは既定の文字コードで
+    読むが、半角カナだけの名前のように UTF-8 としても読めるバイト列は
+    UTF-8 で読むので別の名前になる）。
 
     Args:
         broken: unreadable_known_hosts_lines() の戻り値
@@ -436,8 +438,9 @@ def _load_known_hosts_into_client(client, path, broken):
             finally:
                 # 途中で読めなくなっても、読めた行（既定の文字コードで読んだ
                 # 名前のまま）は残して下の読み直しで足す。client.load_host_keys
-                # と同じ。捨てると cp932 で保存した日本語名が読み直しで
-                # 文字化けし、その機器が「未知」に戻る（実測）
+                # と同じ。捨てると自前のローダの読み方だけになり、UTF-8 と
+                # しても読める cp932 の名前（半角カナだけの名前など）が
+                # 別の名前になって、その機器が「未知」に戻る
                 client.get_host_keys()._entries.extend(loaded._entries)
         else:
             client.load_host_keys(str(path))
@@ -521,8 +524,9 @@ def _known_hosts_bytes_to_keep(path):
     for lineno, _text, raw_line, entry in _iter_known_hosts_lines(path):
         if entry is None:
             continue
-        # 比べるのは復号前のバイト列。UTF-8 で読めない名前（cp932 の日本語
-        # 名）は復号すると U+FFFD の列になり、別の名前でも同じ文字列に見える
+        # 比べるのは復号前のバイト列。復号した文字列は読み方の都合
+        # （errors="replace" で U+FFFD になるなど）で、別の名前でも同じ
+        # 文字列に見えることがある
         line = raw_line.strip()
         if line in seen:
             drop.add(lineno)
