@@ -13,6 +13,7 @@ Qt は欄の loadResource が空を返しても、画像の名前から自分で
 読むので、loadResource の呼び出しの有無ではなく、読んだ結果を観測する。
 """
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -34,7 +35,9 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
     def _image_url(self):
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QColor, QImage
-        path = os.path.join(tempfile.mkdtemp(prefix="nb-notes-img-"), "a.png")
+        folder = tempfile.mkdtemp(prefix="nb-notes-img-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "a.png")
         img = QImage(IMG_W, IMG_H, QImage.Format.Format_RGB32)
         img.fill(QColor(1, 2, 3))
         self.assertTrue(img.save(path))
@@ -95,6 +98,7 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         from PyQt6.QtGui import QColor, QImage, QPainter
         from ui.dialogs import update_dialog
         d = tempfile.mkdtemp(prefix="nb-notes-2x-")
+        self.addCleanup(shutil.rmtree, d, True)
         for name in ("a.png", "a@2x.png"):
             img = QImage(32, 40, QImage.Format.Format_RGB32)
             img.fill(QColor(1, 2, 3))
@@ -123,7 +127,9 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         """本文の <link rel="stylesheet"> が指すファイルを読まないこと。"""
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QTextDocument
-        path = os.path.join(tempfile.mkdtemp(prefix="nb-notes-css-"), "a.css")
+        folder = tempfile.mkdtemp(prefix="nb-notes-css-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "a.css")
         with open(path, "wb") as f:
             f.write(b"p { color: #ff0000; }\n")
         url = QUrl.fromLocalFile(path).toString()
@@ -218,6 +224,7 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         from PyQt6.QtCore import QUrl
         from PyQt6.QtWidgets import QApplication
         folder = tempfile.mkdtemp(prefix="nb-notes-copy-")
+        self.addCleanup(shutil.rmtree, folder, True)
         secrets = []
         names = []
         for i, as_url in enumerate((True, False)):
@@ -267,6 +274,7 @@ class SettingsDialogSkippedVersionTest(unittest.TestCase):
         from core.config_manager import ConfigManager
         from ui.dialogs.settings_dialog import SettingsDialog
         d = tempfile.mkdtemp(prefix="nb-settings-skip-")
+        self.addCleanup(shutil.rmtree, d, True)
         cm = ConfigManager(config_path=os.path.join(d, "config.json"))
         cm.set_skipped_version(TAGGED)
         dlg = SettingsDialog(None, config_manager=cm)
