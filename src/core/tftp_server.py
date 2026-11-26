@@ -659,7 +659,8 @@ class TFTPServer:
         xs.settimeout(min(1.0, timeout))
         return timeout
 
-    # 確立まで（WRQ は最初の DATA、RRQ は OACK への ACK）待つ長さの上限（秒）。
+    # 確立まで（WRQ は最初の DATA、RRQ は OACK への ACK か、オプションが無ければ
+    # 最初の DATA への ACK）待つ長さの上限（秒）。
     # 相手が申告する timeout（最大 255 秒）のまま (再送回数 + 1) 回待つと、
     # 要求だけ送って去った相手が 1 本で約 25 分ワーカー枠を握る。既定の待ち
     # （timeout 2 秒 x 6 回 = 12 秒）は変えない。確立後は申告どおり待つ
