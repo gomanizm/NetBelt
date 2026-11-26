@@ -13,6 +13,7 @@ set_exclusive_bind は Windows 以外では何もしないので、bind の失�
 部分は Windows でだけ確かめる。
 """
 import os
+import shutil
 import socket
 import struct
 import sys
@@ -44,6 +45,8 @@ def _request(op, filename, options=None):
 class TftpTransferSocketExclusiveBindTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="netbelt-xbind-")
+        # サーバーの停止より後に消えるよう、直後に登録する（後入れ先出し）
+        self.addCleanup(shutil.rmtree, self.root, True)
         self.srv = TFTPServer(port=0, root_dir=self.root)
         self.srv._timeout = 1.0
         self.srv.start()
