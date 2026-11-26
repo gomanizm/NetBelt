@@ -1310,7 +1310,11 @@ class SSHConnection(QObject):
             # 機器がその認証方式を受け付けない（AuthenticationException の
             # 子なので先に受ける）。パスワードの誤りと表示すると、正しい
             # パスワードを疑って入れ直し続けることになる
-            allowed = list(e.allowed_types or [])
+            # 一覧は認証前に機器が送る文字列で、文言は端末のパーサを通る。
+            # 方式名は ASCII の印字文字だけの名前なので、それ以外は載せない
+            # （ESC や改行で失敗したタブの表示を書き換えさせない）
+            allowed = [t for t in (e.allowed_types or [])
+                       if t and t.isascii() and t.isprintable()]
             # パスワードで繋いでいて機器が keyboard-interactive を許すときは、
             # paramiko が同じパスワードを keyboard-interactive で試し、それも
             # 通らなかったときにだけここへ来る。方式は受け付けられているので、
