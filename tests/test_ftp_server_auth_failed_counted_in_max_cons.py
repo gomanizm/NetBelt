@@ -10,6 +10,7 @@ select の fd が上限を超えた（Windows では 512 本を超えて ValueEr
 ここでは max_cons を小さく差し替えて、その数え方を確かめる。
 """
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -165,6 +166,42 @@ class FtpAuthFailedCountedInMaxConsTest(unittest.TestCase):
         # 外れている 3 本と合わせて 5 本までは受け付け、6 本目だけを断る
         replies = [self._connect()[1][:3] for _ in range(3)]
         self.assertEqual(replies, ["220", "220", "421"])
+
+    def test_open_data_connection_does_not_hide_parked_connections(self):
+        # データ接続は制御接続として数えない（数えると、開いているデータ接続の
+        # 本数だけ外れている制御接続を数え落とし、上限を超えて受け付ける）。
+        # 認証済みの 1 本が PASV のデータ接続を開いたままにする
+        # （socket_map は 待ち受け + 制御 1 + データ接続 1 = 3 件）
+        c, banner = self._connect()
+        self.assertTrue(banner.startswith("220"), banner)
+        self._login(c)
+        self.assertTrue(_read_reply(c).startswith("230"))
+        c.sendall(b"PASV\r\n")
+        reply = _read_reply(c)
+        self.assertTrue(reply.startswith("227"), reply)
+        nums = re.search(r"\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)", reply).groups()
+        data = socket.create_connection(
+            ("127.0.0.1", int(nums[4]) * 256 + int(nums[5])), timeout=5)
+        self.socks.append(data)
+        from pyftpdlib.handlers import DTPHandler
+        self.assertTrue(_wait(self.app, lambda: any(
+            isinstance(h, DTPHandler)
+            for h in list(self.server.ioloop.socket_map.values()))),
+            "データ接続が socket_map に入らない")
+        self.assertEqual(self._map_size(), 3)
+
+        parked = []
+        for _ in range(2):
+            s, banner = self._connect()
+            self.assertTrue(banner.startswith("220"), banner)
+            parked.append(s)
+        for s in parked:
+            self._login(s, password="wrong-pass")
+        self.assertTrue(_wait(self.app, lambda: self._map_size() == 3),
+                        "認証に失敗した接続が socket_map から外れない")
+        # 待ち受け 1 + 制御 1 + データ 1 + 外れている 2 = 5。あと 1 本だけ受け付ける
+        replies = [self._connect()[1][:3] for _ in range(2)]
+        self.assertEqual(replies, ["220", "421"])
 
     def test_falls_back_to_socket_map_count_when_ip_map_is_unusable(self):
         # pyftpdlib の内部（ip_map）の形が変わっても、例外で待ち受けを止めない
