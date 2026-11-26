@@ -866,6 +866,14 @@ class FTPServerManager(QObject):
                 super().ftp_ABOR(line)   # 続いていたデータ接続はここで閉じる
                 self._in_dtp_queue = self._out_dtp_queue = None
                 self._abandon_queued(in_q, out_q)
+            def add_channel(self, map=None, events=None):
+                # pyftpdlib は認証失敗の 3 秒後のコールバックで、閉じた後の接続でも
+                # add_channel する（誤ったログインと QUIT をまとめて送る・外れて
+                # いる間に切断する、など）。閉じた fd が select の一覧へ戻ると
+                # Windows の select が WinError 10038 で落ち、待ち受けが止まる
+                if getattr(self, "_closed", False):
+                    return
+                super().add_channel(map=map, events=events)
             def on_connect(self):
                 mgr._emit_activity(self.remote_ip, "接続")
             def on_disconnect(self):
