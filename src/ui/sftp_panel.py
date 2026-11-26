@@ -41,8 +41,9 @@ class _PlainTextDialogs(QObject):
 def _plain_text(dialog_function, parent, *args, **kwargs):
     """dialog_function（QMessageBox.warning など）を、本文を平文にして呼ぶ
 
-    本文には機器から届いた文字列（STATUS の文・一覧の名前・リンク先）が
-    入る。既定の AutoText のままだと <a href=...> などを HTML として描き、
+    本文には機器から届いた文字列（STATUS の文・一覧の名前・リンク先）や、
+    GitHub のリリースに由来する版の文字列（main_window の「未適用の更新」の
+    確認）のように、外から来た文字列が入る。既定の AutoText のままだと <a href=...> などを HTML として描き、
     QMessageBox はそのリンクを外部で開く。静的関数は文字の形式を渡せない
     ので、開いているあいだだけアプリにフィルタを掛けて表示の前に切り替える
     """
