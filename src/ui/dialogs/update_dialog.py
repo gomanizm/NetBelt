@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QProgressBar, QTextEdit, QWidget, QMessageBox
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QByteArray, QObject, QSizeF, QEvent
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QByteArray, QObject, QSizeF, QEvent, QUrl
 from PyQt6.QtGui import (
     QFont, QImage, QTextDocument, QTextFormat, QTextObjectInterface)
 from core.version_manager import (
@@ -54,6 +54,17 @@ class _ReleaseNotesView(QTextEdit):
         if e.type() == QEvent.Type.ToolTip:
             return True
         return super().event(e)
+
+    def createMimeDataFromSelection(self):
+        # 画像は描かないので、文書は資源を一度も求めない。覚えの無いまま
+        # コピーすると、ODF の書き出しが画像の名前からファイルを読むので、
+        # 先に文書へ求めておく（loadResource の 1x1 が覚えられる）
+        doc = self.document()
+        for fmt in doc.allFormats():
+            if fmt.isImageFormat():
+                doc.resource(QTextDocument.ResourceType.ImageResource.value,
+                             QUrl(fmt.toImageFormat().name()))
+        return super().createMimeDataFromSelection()
 
     def loadResource(self, rtype, url):
         if rtype == QTextDocument.ResourceType.ImageResource.value:

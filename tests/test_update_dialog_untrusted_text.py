@@ -182,6 +182,57 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         # 「いいえ」ならスキップしない（ダイアログは開いたまま）
         self.assertTrue(dialog.isVisible())
 
+    def test_skip_confirm_yes_skips_and_default_is_no(self):
+        """スキップの確認で「はい」なら SKIP_VERSION で閉じ、既定のボタンは「いいえ」。"""
+        from unittest import mock
+        from PyQt6.QtWidgets import QMessageBox
+        from ui.dialogs.update_dialog import UpdateDialog
+        dialog = self._open({"version": "9.9.9"})
+        defaults = []
+
+        def fake_exec(box):
+            default = box.defaultButton()
+            defaults.append(box.standardButton(default) if default else None)
+            return QMessageBox.StandardButton.Yes.value
+
+        with mock.patch.object(QMessageBox, "exec", fake_exec):
+            dialog.skip_button.click()
+        self.assertEqual(defaults, [QMessageBox.StandardButton.No])
+        self.assertEqual(dialog.result(), UpdateDialog.SKIP_VERSION)
+        self.assertFalse(dialog.isVisible())
+
+    def test_copying_the_notes_does_not_read_image_files(self):
+        """ノートを選択してコピーしても、画像の記法が指すファイルを読まないこと。
+
+        コピーの ODF の書き出しは、文書が覚えていない画像を名前から
+        ファイルとして読み、中身をクリップボードのデータへ入れる。
+        """
+        import io
+        import zipfile
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtWidgets import QApplication
+        secret = b"NB-TEST-FILE-" + b"0123456789abcdef" * 4
+        path = os.path.join(tempfile.mkdtemp(prefix="nb-notes-copy-"), "a.png")
+        with open(path, "wb") as f:
+            f.write(secret)
+        url = QUrl.fromLocalFile(path).toString()
+        dialog = self._open({"version": "9.9.9",
+                             "release_notes": "before\n\n![x](%s)\n\nafter\n" % url})
+        self.addCleanup(QApplication.clipboard().clear)
+        dialog.notes_text.selectAll()
+        dialog.notes_text.copy()
+        mime = QApplication.clipboard().mimeData()
+        # 貼り付け先が文字だけを求めても、データはまとめて作られる
+        self.assertIn("before", mime.text())
+        data = bytes(mime.data("application/vnd.oasis.opendocument.text"))
+        pictures = []
+        if data:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                pictures = [z.read(n) for n in z.namelist()
+                            if n.startswith("Pictures/")]
+        self.assertFalse([p for p in pictures if secret in p],
+                         "画像の記法が指すファイルを読んだ")
+
 
 class SettingsDialogSkippedVersionTest(unittest.TestCase):
 
