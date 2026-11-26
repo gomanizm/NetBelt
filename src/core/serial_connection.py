@@ -124,6 +124,17 @@ class SerialConnection(QObject):
                     # 文字化けしているのに接続メッセージが違う速度を示す
                     refused = self.baudrate
                     self.baudrate = opened_at
+
+            if self._should_stop:
+                # 上の確認から serial_conn へ入れるまでの間に後始末が走りきった。
+                # dispose() は印を立ててから serial_conn を見るので、入れたあとに
+                # 印を見直せば、どちらかが必ずこのポートを閉じる
+                try:
+                    port.close()
+                except Exception as e:
+                    print(f"切断エラー: {e}")   # dispose と同じく握る
+                self.serial_conn = None
+                return False
             self._is_connected = True
             
             # 接続成功メッセージ
