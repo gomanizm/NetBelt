@@ -158,6 +158,22 @@ class SSHAuthMethodNotAllowedTest(unittest.TestCase):
         self.assertIn("password", errors[0])
         self.assertNotIn("（パスワード）", errors[0])
 
+    def test_key_on_keyboard_interactive_device_names_the_key(self):
+        """鍵で繋いだときは、機器が keyboard-interactive を許していても方式の不一致と示すこと。"""
+        key_path = self.dir / "id_ecdsa"
+        paramiko.ECDSAKey.generate().write_private_key_file(str(key_path))
+        for allowed in ("keyboard-interactive",
+                        "password,keyboard-interactive"):
+            with self.subTest(allowed):
+                returned, errors = self._connect(allowed,
+                                                 ssh_key=str(key_path))
+
+                self.assertFalse(returned)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("認証方式（鍵）", errors[0])
+                self.assertIn("keyboard-interactive", errors[0])
+                self.assertNotIn("authorized_keys", errors[0])
+
     def test_empty_username_still_names_the_missing_username(self):
         """ユーザー名が空なら、方式の不一致より先に設定漏れを知らせること（今までどおり）。"""
         returned, errors = self._connect("publickey", username="",
