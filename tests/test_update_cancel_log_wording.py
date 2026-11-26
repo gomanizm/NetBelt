@@ -11,6 +11,10 @@ VersionManager.abort() を呼び、abort() は下のソケットをすぐに閉�
 127.0.0.1 の自己署名の証明書を一時フォルダに作り、テストの間だけ
 REQUESTS_CA_BUNDLE で信頼させる。中止していない本物の切断では、今までどおり
 「ダウンロードエラー」と出ることも見る。
+
+中止が「受信が旗を見た直後・次の読み取りの前」に入り、abort() の片付けが
+次の読み取りより先に終わると、受信は例外なしで途中で終わる（1.3.4 にもある
+別の競合）。その回は except 節を通らないので、ここでは数えずにやり直す。
 """
 import datetime
 import ipaddress
@@ -29,6 +33,7 @@ sys.path.insert(0, "src")
 ROUNDS = 20
 CANCELLED = "ダウンロードを中止しました"
 ERROR = "ダウンロードエラー"
+COMPLETED = "ダウンロード完了"
 
 
 def _make_cert(directory):
@@ -101,7 +106,16 @@ class _TlsServer:
         try:
             conn = self.ctx.wrap_socket(conn, server_side=True)
             self.conns.append(conn)
-            conn.recv(65536)
+            request = conn.recv(65536)
+            # 受信が例外なしで終わった回は、製品がチェックサムを取りに来る。
+            # 流れ続ける本文を返すと 2 GB を読みに行くので、短く答えて閉じる
+            if b".sha256" in request.split(b"\r\n", 1)[0]:
+                conn.sendall(b"HTTP/1.1 200 OK\r\n"
+                             b"Content-Length: 64\r\n"
+                             b"Connection: close\r\n"
+                             b"\r\n" + b"0" * 64)
+                conn.close()
+                return
             if self.flowing:
                 conn.sendall(b"HTTP/1.1 200 OK\r\n"
                              b"Content-Length: 2000000000\r\n"
@@ -168,7 +182,14 @@ class CancelLogWordingTest(unittest.TestCase):
         """旗を立てて abort() しても、ログに「ダウンロードエラー」が出ないこと。"""
         server = _TlsServer(self.cert, self.key, flowing=True)
         self.addCleanup(server.close)
-        for i in range(ROUNDS):
+        counted = attempts = 0
+        while counted < ROUNDS:
+            attempts += 1
+            # やり直しにも上限を置く。届かなければ黙って通さずに落とす
+            self.assertLessEqual(
+                attempts, ROUNDS * 3,
+                "%d 回中止して、「中止しました」と出た回が %d 回しかない"
+                "（ほかは受信が例外なしで終わった）" % (attempts - 1, counted))
             del self.logs[:]
             mgr = self._manager()
             flag = {"cancel": False}
@@ -191,13 +212,21 @@ class CancelLogWordingTest(unittest.TestCase):
             mgr.abort()
             worker.join(10)
 
-            self.assertFalse(worker.is_alive(), "中止しても受信が終わらない")
+            self.assertFalse(
+                worker.is_alive(),
+                "%d 回目: 中止から 10 秒たっても download_update が戻らない: %r"
+                % (attempts, self.logs))
             self.assertIsNone(result.get("path"))
             self.assertEqual(os.listdir(mgr.UPDATE_DIR), [])
             errors = [ln for ln in self.logs if ERROR in ln]
-            self.assertEqual(errors, [], "%d 回目: %r" % (i + 1, errors))
+            self.assertEqual(errors, [], "%d 回目: %r" % (attempts, errors))
+            # 受信が例外なしで終わった回は except 節を通らないので数えない
+            # （終わること・None・ファイルが残らないこと・エラーの無いことは上で確認済み）
+            if any(COMPLETED in ln for ln in self.logs):
+                continue
             self.assertTrue(any(CANCELLED in ln for ln in self.logs),
-                            "%d 回目: %r" % (i + 1, self.logs))
+                            "%d 回目: %r" % (attempts, self.logs))
+            counted += 1
 
     def test_a_real_disconnect_still_logs_download_error(self):
         """中止していないときの切断は、今までどおり「ダウンロードエラー」。"""
