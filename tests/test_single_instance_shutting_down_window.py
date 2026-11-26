@@ -13,6 +13,7 @@
 """
 import os
 import sys
+import time
 import unittest
 import uuid
 from unittest import mock
@@ -84,12 +85,25 @@ class ShuttingDownWindowIsNotRaisedTest(unittest.TestCase):
         window._shutting_down = True
         window.hide()
         first.set_window(window)
+        # 合図が 1 つ目へ届いた（raise_window が呼ばれた）ことを記録してから元を呼ぶ。
+        # 届く前に判定すると、直しが無くても窓は出ていないので通ってしまう
+        raised = []
+        original_raise = first.raise_window
+
+        def recording_raise():
+            raised.append(True)
+            original_raise()
+
+        first.raise_window = recording_raise
 
         second = self._guard()
         second._name = first._name
         self.assertTrue(second.another_instance_is_running())
-        for _ in range(50):
+        deadline = time.monotonic() + 5.0
+        while not raised and time.monotonic() < deadline:
             self.app.processEvents()
+        self.assertTrue(raised, "2 つ目の起動の合図が 5 秒たっても届かない")
+        self.app.processEvents()
 
         self.assertFalse(window.isVisible(),
                          "終了処理を終えた窓が出し直された")
