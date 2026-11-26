@@ -100,7 +100,14 @@ class _Base(unittest.TestCase):
                     return
         t = threading.Thread(target=run, daemon=True)
         t.start()
-        self.addCleanup(t.join, 2)
+        self.addCleanup(self._halt_and_join, t)
+
+    def _halt_and_join(self, t):
+        # 合図を立ててから待つ。addCleanup は後入れ先出しなので、setUp で
+        # 登録した合図より先にここが走る。合図の前に join すると毎回 2 秒待ちきる
+        self._halt.set()
+        t.join(2)
+        self.assertFalse(t.is_alive(), "送り続けるスレッドが止まらない")
 
     def _wait_event(self, kind, limit=3.0):
         end = time.monotonic() + limit
