@@ -189,6 +189,34 @@ class SSHAuthMethodListFromDeviceTest(unittest.TestCase):
             "認証失敗: 機器が、設定した認証方式（パスワード）を受け付けません。"
             "機器が受け付ける方式: publickey"])
 
+    def test_empty_method_list_keeps_the_previous_password_message(self):
+        """機器が方式を 1 つも知らせないときは、1.3.4 と同じパスワードの誤りの文言になること。"""
+        # 空の一覧と、絞り込むと名前が 1 つも残らない一覧
+        for allowed in ("", ESC + "[2J," + "bad\nname"):
+            with self.subTest(repr(allowed)):
+                returned, errors = self._connect(allowed, password="wrong")
+
+                self.assertFalse(returned)
+                self.assertEqual(
+                    errors,
+                    ["認証失敗: ユーザー名またはパスワードが間違っています"])
+                self.assertNotIn("（不明）", errors[0])
+
+    def test_empty_method_list_keeps_the_previous_key_message(self):
+        """鍵のときも、機器が方式を知らせなければ 1.3.4 と同じ鍵の文言になること。"""
+        key_path = self._key_path()
+        for password, note in (("", ""), ("stored-but-unused", self.KEY_NOTE)):
+            with self.subTest(password=password):
+                returned, errors = self._connect(
+                    "", ssh_key=key_path, password=password)
+
+                self.assertFalse(returned)
+                self.assertEqual(errors, [
+                    "認証失敗: 指定した鍵がユーザー admin では受け付けられません"
+                    "でした。機器側の authorized_keys にこの鍵の公開鍵が"
+                    "登録されているか、ユーザー名が合っているかを"
+                    "確認してください。" + note])
+
 
 if __name__ == "__main__":
     unittest.main()

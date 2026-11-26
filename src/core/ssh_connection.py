@@ -1323,7 +1323,9 @@ class SSHConnection(QObject):
             # パスワードの誤りとして今までどおりの文言を出す
             tried_interactively = (not self.ssh_key
                                    and "keyboard-interactive" in allowed)
-            if not self.username or tried_interactively:
+            # 方式を 1 つも知らせない機器では、方式の不一致とは言えない
+            # （パスワードの誤りと区別できない）ので、今までどおりの文言を出す
+            if not self.username or tried_interactively or not allowed:
                 return self._fail(self._auth_failure_message(), client,
                                   transports)
             # 鍵とパスワードの両方があるときは、パスワードも試されたと
@@ -1334,7 +1336,7 @@ class SSHConnection(QObject):
                 "認証失敗: 機器が、設定した認証方式（%s）を受け付けません。"
                 "機器が受け付ける方式: %s%s"
                 % ("鍵" if self.ssh_key else "パスワード",
-                   ", ".join(allowed) or "（不明）", note),
+                   ", ".join(allowed), note),
                 client, transports)
         except paramiko.AuthenticationException:
             return self._fail(self._auth_failure_message(), client, transports)
