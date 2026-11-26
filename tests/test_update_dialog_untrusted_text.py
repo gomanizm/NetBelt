@@ -244,11 +244,11 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         # 貼り付け先が文字だけを求めても、データはまとめて作られる
         self.assertIn("before", mime.text())
         data = bytes(mime.data("application/vnd.oasis.opendocument.text"))
-        pictures = []
-        if data:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                pictures = [z.read(n) for n in z.namelist()
-                            if n.startswith("Pictures/")]
+        # ODF が作られないと、下の確認は何も見ずに通ってしまう
+        self.assertTrue(data, "コピーで ODF が作られなかった（確かめられない）")
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            pictures = [z.read(n) for n in z.namelist()
+                        if n.startswith("Pictures/")]
         for secret in secrets:
             self.assertFalse([p for p in pictures if secret in p],
                              "画像の記法が指すファイルを読んだ: %r" % (secret[:16],))
