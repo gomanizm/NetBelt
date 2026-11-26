@@ -151,12 +151,46 @@ class FtpAuthFailedCountedInMaxConsTest(unittest.TestCase):
             _s, banner = self._connect()
             self.assertTrue(banner.startswith("220"), banner)
 
+    def test_connections_within_the_limit_are_accepted_while_failed_logins_wait(self):
+        # 外れている接続を数え過ぎない: 上限に余裕があれば受け付ける
+        parked = []
+        for _ in range(3):
+            s, banner = self._connect()
+            self.assertTrue(banner.startswith("220"), banner)
+            parked.append(s)
+        for s in parked:
+            self._login(s, password="wrong-pass")
+        self.assertTrue(_wait(self.app, lambda: self._map_size() == 1),
+                        "認証に失敗した接続が socket_map から外れない")
+        # 外れている 3 本と合わせて 5 本までは受け付け、6 本目だけを断る
+        replies = [self._connect()[1][:3] for _ in range(3)]
+        self.assertEqual(replies, ["220", "220", "421"])
+
     def test_falls_back_to_socket_map_count_when_ip_map_is_unusable(self):
         # pyftpdlib の内部（ip_map）の形が変わっても、例外で待ち受けを止めない
         expected = len(self.server.ioloop.socket_map)
         for broken in (object(), None):
             with unittest.mock.patch.object(self.server, "ip_map", broken):
                 self.assertEqual(self.server._map_len(), expected)
+
+    def test_falls_back_when_ip_map_is_missing_or_shorter_than_the_handlers(self):
+        # 制御接続を 2 本張った状態（socket_map は待ち受けと合わせて 3 件）で、
+        # ip_map が無い・制御接続より少ない形なら socket_map の件数へ戻る。
+        # 差し替えている間は接続を開いたままにする（閉じると差し替え後の
+        # ip_map から外そうとして、戻した ip_map に件数が残る）
+        for _ in range(2):
+            _s, banner = self._connect()
+            self.assertTrue(banner.startswith("220"), banner)
+        self.assertTrue(_wait(self.app, lambda: self._map_size() == 3))
+        saved = self.server.ip_map
+        del self.server.ip_map                  # 属性そのものが無い
+        try:
+            self.assertEqual(self.server._map_len(), 3)
+        finally:
+            self.server.ip_map = saved
+        for shorter in ([], {"127.0.0.1": 2}):  # 制御接続より少ない
+            with unittest.mock.patch.object(self.server, "ip_map", shorter):
+                self.assertEqual(self.server._map_len(), 3)
 
 
 if __name__ == "__main__":
