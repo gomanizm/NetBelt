@@ -324,6 +324,43 @@ class SnmpTrapPortRequestsLeaveNoStateTest(unittest.TestCase):
             self.assertIsNone(dispatcher.get_registered_app(b"", t),
                               "止めたあとも要求 PDU の受け手が残っている")
 
+    def _stop_with_broken_types(self, break_start):
+        # 握りが外れたとき、例外でテストのプロセスごと落ちないように受け止める
+        escaped = []
+        hook = unittest.mock.patch.object(
+            sys, "excepthook", lambda *exc: escaped.append(exc[0].__name__))
+        hook.start()
+        self.addCleanup(hook.stop)
+        broken = unittest.mock.patch("core.snmp_manager._request_pdu_types",
+                                     side_effect=RuntimeError("no such PDU class"))
+        if break_start:
+            broken.start()
+            self.addCleanup(broken.stop)
+        m, port, _ = self._start()
+        if not break_start:
+            broken.start()
+            self.addCleanup(broken.stop)
+        receiver = m.trap_receiver
+        stopped = []
+        m.trap_receiver_stopped.connect(lambda: stopped.append(True))
+        m.stop_trap_receiver()
+        self.assertTrue(self._pump(lambda: stopped), "停止の知らせが出ない")
+        self.assertTrue(receiver.isFinished(), "受信スレッドが止まらない")
+        self.assertEqual(escaped, [], "例外が受信スレッドの外へ出た")
+        # 待ち受けのソケットが閉じている（同じポートを排他で取り直せる）
+        again = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(again.close)
+        again.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        again.bind(("0.0.0.0", port))
+
+    def test_stop_finishes_when_the_request_registration_cannot_be_removed(self):
+        """止めるときに登録を外せなくても（PDU の型が引けない）、停止は最後まで進む"""
+        self._stop_with_broken_types(break_start=False)
+
+    def test_stop_finishes_when_the_request_pdu_types_are_gone_from_the_start(self):
+        """開始から停止まで PDU の型が引けなくても、受信は始まり、停止は最後まで進む"""
+        self._stop_with_broken_types(break_start=True)
+
 
 if __name__ == "__main__":
     unittest.main()
