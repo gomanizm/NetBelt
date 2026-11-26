@@ -57,7 +57,7 @@ class UpdaterPowershellMissingReasonTest(unittest.TestCase):
             digest.update(f.read())
         return digest.hexdigest()
 
-    def _run_without_powershell(self, zip_path, expected):
+    def _run_without_powershell(self, zip_path, expected, first_dirs=()):
         root = os.environ.get("SystemRoot", r"C:\Windows")
         system32 = os.path.join(root, "System32")
         env = dict(os.environ)
@@ -65,7 +65,7 @@ class UpdaterPowershellMissingReasonTest(unittest.TestCase):
         env["TMP"] = self.temp
         # PowerShell のフォルダを含めない（cmd が powershell を見つけられない）
         env["PATH"] = ";".join(
-            [system32, root, os.path.join(system32, "Wbem")])
+            list(first_dirs) + [system32, root, os.path.join(system32, "Wbem")])
         out_path = os.path.join(self.base, "out.txt")
         with io.open(out_path, "wb") as out:
             proc = subprocess.Popen(
@@ -82,6 +82,27 @@ class UpdaterPowershellMissingReasonTest(unittest.TestCase):
         """powershell を起動できないときは、展開の失敗として伝えること。"""
         good = self._make_zip()
         code, text = self._run_without_powershell(good, self._sha256(good))
+
+        self.assertNotEqual(code, 0, text)
+        self.assertNotIn(MISMATCH, text,
+                         "powershell を起動できないのに不一致と案内した:\n"
+                         + text)
+        self.assertIn(EXPAND_FAILED, text, text)
+        self.assertNotIn("更新が完了しました", text, text)
+        with io.open(os.path.join(self.app_dir, "NetBelt.exe"), "rb") as f:
+            self.assertEqual(f.read(), b"OLD-EXE",
+                             "インストール先の exe を書き換えた:\n" + text)
+
+    def test_unstartable_powershell_is_not_reported_as_a_hash_mismatch(self):
+        """見つかった powershell.exe を起動できない（cmd の 216）ときも、展開の失敗として伝えること。"""
+        fake_dir = os.path.join(self.base, "fakeps")
+        os.makedirs(fake_dir)
+        # 中身が実行ファイルでない powershell.exe。cmd は起動できず 216 を返す
+        with io.open(os.path.join(fake_dir, "powershell.exe"), "wb") as f:
+            f.write(b"not an exe")
+        good = self._make_zip()
+        code, text = self._run_without_powershell(
+            good, self._sha256(good), first_dirs=[fake_dir])
 
         self.assertNotEqual(code, 0, text)
         self.assertNotIn(MISMATCH, text,
