@@ -143,6 +143,7 @@ class TelnetConnection(QObject):
             for info in infos:
                 if self._disposed:
                     # タブが閉じられた。次のアドレスへ新しく繋ぎに行かない
+                    last_error = None
                     return False
                 addr = info[4]
                 host = addr[0]
@@ -156,8 +157,15 @@ class TelnetConnection(QObject):
                     break
                 except OSError as e:
                     last_error = e
+            # 失敗の例外を持ったままにすると、例外 → traceback → このフレーム
+            # → last_error の輪ができ、このオブジェクトが循環 GC まで残る
+            # （socket.create_connection も同じ理由で手放している）
             if sock is None:
-                raise last_error
+                try:
+                    raise last_error
+                finally:
+                    last_error = None
+            last_error = None
             if self._disposed:
                 # 名前解決や TCP 接続を待っている間にタブが閉じられた。
                 # 待っている間は self.socket が空で dispose() が閉じる相手が
