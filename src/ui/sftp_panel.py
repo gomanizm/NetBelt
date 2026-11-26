@@ -64,7 +64,7 @@ class SFTPPanel(QWidget):
     # 答えるまで終了が止まるうえ、そのとき接続は既に切ってある。
     _closing = False
 
-    # エラーの文面を表示に使う上限（文字数。_on_error）
+    # 機器から届く文字列を表示に使う上限（文字数。clip_for_display）
     ERROR_DISPLAY_LIMIT = 500
 
     # settings.sftp の既定値。src/resources/default_config.json に合わせてある
@@ -365,6 +365,9 @@ class SFTPPanel(QWidget):
     
     def _update_path_label(self, path: str) -> None:
         """パスの表示に機器名を添える"""
+        # 機器が返すパスは長さを選ばない。切るのは表示だけ（操作には
+        # マネージャが持つ元のパスを使う）
+        path = self.clip_for_display("%s" % path)
         if self.current_device:
             self.path_label.setText("%s: %s" % (self.current_device, path))
         else:
@@ -620,6 +623,8 @@ class SFTPPanel(QWidget):
             message: 完了メッセージ
         """
         self.progress_bar.setVisible(False)
+        # 文面には機器が返した名前が入る（長さは _on_error と同じく切る）
+        message = self.clip_for_display(message)
         if self._manager_is_live():
             self.status_label.setText(message)
         else:
