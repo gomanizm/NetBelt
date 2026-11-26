@@ -50,6 +50,27 @@ class SafeFileNameEnvironmentReferenceTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(save_defaults.safe_file_name(name, "fallback"), name)
 
+    def test_references_the_dialog_would_still_expand_are_replaced(self):
+        from core import save_defaults
+        cases = [
+            # 未設定の参照の閉じ % から始まる参照（OS はこれも展開する）
+            ("%NBPROBE_SAFE_NAME_NOT_SET%" + PROBE + "%x",
+             "_NBPROBE_SAFE_NAME_NOT_SET_" + PROBE + "_x"),
+            # 文字の置き換え（: や / が _ になる）の後で変数名になる参照
+            ("%" + PROBE.replace("_", ":") + "%x.cmd", "_" + PROBE + "_x.cmd"),
+            ("%" + PROBE.replace("_", "/") + "%x.cmd", "_" + PROBE + "_x.cmd"),
+        ]
+        for name, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(save_defaults.safe_file_name(name, "fallback"), expected)
+
+    def test_variable_names_next_to_an_unpaired_percent_sign_are_kept(self):
+        from core import save_defaults
+        # 対にならない % の前後は参照ではないので、変数名と同じ綴りでも変えない
+        for name in (PROBE + "%x.txt", "x%" + PROBE):
+            with self.subTest(name=name):
+                self.assertEqual(save_defaults.safe_file_name(name, "fallback"), name)
+
 
 class SftpDownloadEnvironmentReferenceTest(unittest.TestCase):
     _keep = []
