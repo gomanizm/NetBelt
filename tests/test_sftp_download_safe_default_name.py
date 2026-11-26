@@ -41,12 +41,15 @@ UNSAFE_NAMES = [
     ("config.", "config"),
     ("config. ", "config"),
     ("log" + chr(0x01) + "x" + chr(0x1f) + ".txt", "log_x_.txt"),
+    ("a" + chr(0) + "b.txt", "a_b.txt"),
 ]
 
 ORDINARY_NAMES = [
     "startup-config.txt",
     "設定 バックアップ.cfg",
     "show tech.2026.11.19.tar.gz",
+    ".profile",
+    " lead.txt",
 ]
 
 
