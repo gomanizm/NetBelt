@@ -1389,7 +1389,8 @@ class SFTPManager(QObject):
                 # 予約は通知より先に外す（完了を見てすぐ落とし直しても断られない）
                 self._release_download_target(target_key)
                 # 完了通知
-                self.transfer_complete.emit(f"ダウンロード完了: {os.path.basename(remote_path)}")
+                # リモートの区切りは / だけ（os.path は \ でも切る）
+                self.transfer_complete.emit(f"ダウンロード完了: {posixpath.basename(remote_path)}")
                 
             except Exception as e:
                 # 失敗した転送の残骸を消す。既存の保存先には触っていない。
@@ -1429,7 +1430,7 @@ class SFTPManager(QObject):
         if err is not None:
             self._fail("ディレクトリ作成エラー", err)
             return
-        self.transfer_complete.emit(f"ディレクトリ作成: {os.path.basename(path)}")
+        self.transfer_complete.emit(f"ディレクトリ作成: {posixpath.basename(path)}")
         # ディレクトリ一覧を更新（ロックを離してから）
         self._refresh_listing()
     
@@ -1463,7 +1464,7 @@ class SFTPManager(QObject):
         if err is not None:
             self._fail("削除エラー", err)
             return
-        self.transfer_complete.emit(f"削除完了: {os.path.basename(path)}")
+        self.transfer_complete.emit(f"削除完了: {posixpath.basename(path)}")
         # ディレクトリ一覧を更新（ロックを離してから）
         self._refresh_listing()
     
@@ -1491,7 +1492,7 @@ class SFTPManager(QObject):
         if err is not None:
             self._fail("名前変更エラー", err)
             return
-        self.transfer_complete.emit(f"名前変更完了: {os.path.basename(new_path)}")
+        self.transfer_complete.emit(f"名前変更完了: {posixpath.basename(new_path)}")
         # ディレクトリ一覧を更新（ロックを離してから）
         self._refresh_listing()
     
@@ -1519,7 +1520,7 @@ class SFTPManager(QObject):
         if err is not None:
             self._fail("パーミッション変更エラー", err)
             return
-        self.transfer_complete.emit(f"パーミッション変更完了: {os.path.basename(path)}")
+        self.transfer_complete.emit(f"パーミッション変更完了: {posixpath.basename(path)}")
         # ディレクトリ一覧を更新（ロックを離してから）
         self._refresh_listing()
 
