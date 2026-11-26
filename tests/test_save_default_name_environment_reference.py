@@ -59,6 +59,10 @@ class SafeFileNameEnvironmentReferenceTest(unittest.TestCase):
             # 文字の置き換え（: や / が _ になる）の後で変数名になる参照
             ("%" + PROBE.replace("_", ":") + "%x.cmd", "_" + PROBE + "_x.cmd"),
             ("%" + PROBE.replace("_", "/") + "%x.cmd", "_" + PROBE + "_x.cmd"),
+            # 設定済みの参照の後ろに別の % の区間が続く名前（最後の区間だけを見ると見落とす）
+            ("%" + PROBE + "%50%x.cmd", "_" + PROBE + "_50_x.cmd"),
+            ("%" + PROBE + "%%NBPROBE_SAFE_NAME_NOT_SET%x",
+             "_" + PROBE + "__NBPROBE_SAFE_NAME_NOT_SET_x"),
         ]
         for name, expected in cases:
             with self.subTest(name=name):
