@@ -437,6 +437,7 @@ class TFTPServer:
     def _handle_wrq(self, pkt, addr):
         filename, mode, opts = self._parse_request(pkt)
         xs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        set_exclusive_bind(xs)
         xs.bind(("0.0.0.0", 0))
         xs.settimeout(self._timeout)
         try:
@@ -798,6 +799,7 @@ class TFTPServer:
     def _handle_rrq(self, pkt, addr):
         filename, mode, opts = self._parse_request(pkt)
         xs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        set_exclusive_bind(xs)
         xs.bind(("0.0.0.0", 0))
         xs.settimeout(self._timeout)
         try:
