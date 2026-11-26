@@ -740,6 +740,8 @@ class TFTPServer:
         """packet を送り、block=expect_block の ACK を待つ。来なければ最大 _retries 回まで再送。
         古い/重複 ACK は無視。全再送失敗で socket.timeout を送出（呼び出し側が中断処理）。
         相手の TID からの ERROR は _PeerAborted を送出する。
+        停止要求があれば（試行の前に気づいたときも、最後の試行の最中に停止された
+        ときも）socket.timeout ではなく _ServerStopped を送出する。
         timeout は 1 回の待ち秒数（省略時は既定の _timeout）。
         give_up_at（time.monotonic() の時刻）を渡すと、再送が残っていてもそこで諦める。"""
         if timeout is None:
