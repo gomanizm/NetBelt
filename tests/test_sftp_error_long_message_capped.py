@@ -5,8 +5,9 @@
 表示（折り返しなしのラベル）と警告のダイアログへ出していたため、25 万文字で
 GUI が 1〜2 秒、100 万文字で数秒止まり、パネルの最小幅が数百万 px に広がった。
 
-表示に使う文面は上限（500 文字）で切り、省いた文字数を添えること。上限以下の
-文面は変えないこと。
+表示に使う文面は上限（500 文字）で切り、省いた文字数を添えること。残すのは
+先頭 150 文字と末尾 350 文字（末尾には残した写しの在り処などの案内が来る）。
+上限以下の文面は変えないこと。
 """
 import os
 import sys
@@ -16,7 +17,9 @@ from unittest import mock
 sys.path.insert(0, "src")
 
 LIMIT = 500
-# 省略の添え書きに許す長さ（「…（以下 249,500 文字を省略）」程度）
+HEAD = 150
+TAIL = LIMIT - HEAD
+# 省略の添え書きに許す長さ（「…（249,500 文字を省略）…」程度）
 NOTE_ALLOWANCE = 40
 
 
@@ -48,12 +51,19 @@ class SftpErrorLongMessageCappedTest(unittest.TestCase):
 
     def test_a_long_message_is_cut_with_the_omitted_count(self):
         prefix = "一覧の取得エラー: "
-        message = prefix + "x" * 250000
+        suffix = " に残っています"
+        message = prefix + "x" * 250000 + suffix
         panel, status, shown = self._show(message)
         omitted = len(message) - LIMIT
         self.assertLessEqual(len(shown), LIMIT + NOTE_ALLOWANCE)
-        self.assertTrue(shown.startswith(message[:LIMIT]), shown[:80])
+        self.assertTrue(shown.startswith(message[:HEAD]), shown[:80])
+        self.assertTrue(shown.endswith(message[-TAIL:]), shown[-80:])
+        self.assertTrue(shown.endswith(suffix))
         self.assertIn(format(omitted, ","), shown)
+        # 残すのは合わせて上限ぶん（先頭と末尾）。間は省略の添え書きだけ
+        note = shown[HEAD:-TAIL]
+        self.assertNotIn("x", note)
+        self.assertLessEqual(len(note), NOTE_ALLOWANCE)
         self.assertEqual(status, "エラー: " + shown)
         self.assertLess(panel.minimumSizeHint().width(), 10000)
 
@@ -69,8 +79,10 @@ class SftpErrorLongMessageCappedTest(unittest.TestCase):
         message = "b" * (LIMIT + 1)
         _, _, shown = self._show(message)
         self.assertNotEqual(shown, message)
-        self.assertTrue(shown.startswith("b" * LIMIT))
-        self.assertNotIn("b" * (LIMIT + 1), shown)
+        self.assertTrue(shown.startswith("b" * HEAD))
+        self.assertTrue(shown.endswith("b" * TAIL))
+        self.assertEqual(shown.count("b"), LIMIT)
+        self.assertIn("1 文字を省略", shown)
 
 
 if __name__ == "__main__":

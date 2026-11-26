@@ -629,6 +629,24 @@ class SFTPPanel(QWidget):
             # すると完了の知らせが消える（完了にはモーダルが無い）。両方出す
             self.status_label.setText("%s。%s" % (message, self.DROPPED_TEXT))
     
+    @staticmethod
+    def clip_for_display(text: str) -> str:
+        """表示に使う文を ERROR_DISPLAY_LIMIT 文字に収める（超えた分は真ん中を省く）
+
+        機器から届く文字列はいくらでも長くなりうる。そのまま出すと組版で
+        GUI が止まり、折り返さない表示がパネルの最小幅を広げる。末尾には
+        残した写しの在り処（一時名の絶対パス）などの案内が来るので、先頭と
+        末尾を残し、末尾を多めに取る（長い名前の一時名のパスは 300 文字を
+        超えうる）。上限以下の文はそのまま返す
+        """
+        limit = SFTPPanel.ERROR_DISPLAY_LIMIT
+        if len(text) <= limit:
+            return text
+        head = 150
+        return "%s…（%s 文字を省略）…%s" % (
+            text[:head], format(len(text) - limit, ","),
+            text[len(text) - (limit - head):])
+
     def _on_error(self, error_message: str):
         """
         エラー発生時の処理
@@ -638,10 +656,7 @@ class SFTPPanel(QWidget):
         """
         # 機器の STATUS の文はいくらでも長くなりうる。そのまま出すと組版で
         # GUI が止まり、折り返さない下の表示がパネルの最小幅を広げる
-        if len(error_message) > self.ERROR_DISPLAY_LIMIT:
-            error_message = "%s…（以下 %s 文字を省略）" % (
-                error_message[:self.ERROR_DISPLAY_LIMIT],
-                format(len(error_message) - self.ERROR_DISPLAY_LIMIT, ","))
+        error_message = self.clip_for_display(error_message)
         self.progress_bar.setVisible(False)
         if self._manager_is_live():
             self.status_label.setText(f"エラー: {error_message}")
