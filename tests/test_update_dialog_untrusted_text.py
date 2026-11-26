@@ -63,7 +63,7 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         url = self._image_url()
         notes = ("## 変更点\n\n"
                  "- 修正 A\n\n"
-                 "![logo](%s)\n\n"
+                 "![logo](<%s>)\n\n"
                  '<img src="%s"/>\n' % (url, url))
         dialog = self._open({"version": "9.9.9", "release_notes": notes})
         from PyQt6.QtCore import QUrl
@@ -110,7 +110,7 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         with mock.patch.object(update_dialog._ReleaseNotesView,
                                "loadResource", spy):
             dialog = self._open({"version": "9.9.9",
-                                 "release_notes": "![x](%s)\n" % url})
+                                 "release_notes": "![x](<%s>)\n" % url})
             target = QImage(400, 400, QImage.Format.Format_ARGB32)
             target.setDevicePixelRatio(2.0)
             painter = QPainter(target)
@@ -230,8 +230,8 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
             # 先頭の 1 つだけを先に求める誤りも見える
             names.append(QUrl.fromLocalFile(path).toString() if as_url
                          else path.replace(os.sep, "/"))
-        # 素のパスは <> で囲む（一時フォルダの名前に空白があっても画像の記法になる）
-        notes = "before\n\n![x](%s)\n\n![y](<%s>)\n\nafter\n" % tuple(names)
+        # どちらも <> で囲む（一時フォルダの名前に空白や括弧があっても画像の記法になる）
+        notes = "before\n\n![x](<%s>)\n\n![y](<%s>)\n\nafter\n" % tuple(names)
         dialog = self._open({"version": "9.9.9", "release_notes": notes})
         doc = dialog.notes_text.document()
         self.assertEqual(
