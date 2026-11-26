@@ -164,7 +164,11 @@ class SftpServerKeyExchangeDeadlineTest(unittest.TestCase):
         self.assertEqual(self._wait_held(0), 0, "閉じた接続の枠が返らない")
 
     def test_a_banner_sent_one_byte_at_a_time_is_closed(self):
-        self._start(banner=1.0, auth=2.0)
+        # 期限は 1.5 + 1.5 = 3.0 秒。バナーの期限（1.5 秒）は 1 回の受信ごとに
+        # 数え直すので、送り手が 1.3 秒止まってもバナーの期限では切られない。
+        # 下限 2.6 秒は片方だけ（1.5 秒）の期限を、上限 4.3 秒は期限の後に
+        # もう一度認証の期限を待つ形（4.5 秒）を見分ける
+        self._start(banner=1.5, auth=1.5)
         started = time.monotonic()
         sock = self._raw()
         stop = threading.Event()
@@ -186,10 +190,11 @@ class SftpServerKeyExchangeDeadlineTest(unittest.TestCase):
 
     def test_a_slow_key_exchange_inside_the_deadline_still_logs_in(self):
         import paramiko
-        # banner の期限（0.5 秒）より長く、鍵交換の期限（1.5 秒）より短く止まる
-        self._start(banner=0.5, auth=1.0)
+        # banner・auth の片方だけの期限（1.5 秒）より 0.5 秒長く、鍵交換の
+        # 期限（3.0 秒）より 1.0 秒短く止まる（残りの 1.0 秒で鍵交換を済ませる）
+        self._start(banner=1.5, auth=1.5)
         sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
-        transport = slow_transport_class(1.0)(sock)
+        transport = slow_transport_class(2.0)(sock)
         self.addCleanup(transport.close)
         transport.start_client(timeout=10)
         transport.auth_password(USER, PASSWORD)
