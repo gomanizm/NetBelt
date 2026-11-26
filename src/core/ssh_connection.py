@@ -1026,6 +1026,9 @@ class SSHConnection(QObject):
                            for no, text, _ in broken),
                known_hosts_path))
 
+    # 鍵とパスワードの両方があるときに、認証失敗の文言へ添える
+    KEY_NOT_PASSWORD_NOTE = "なお、鍵を指定しているためパスワードは使っていません。"
+
     def _auth_failure_message(self) -> str:
         """認証失敗の理由を、実際に使った手段に合わせて返す。
 
@@ -1039,8 +1042,7 @@ class SSHConnection(QObject):
         if self.ssh_key:
             # 鍵を指定したときはパスワードを一切使わない。入力されて
             # いると「パスワードも試された」と誤解されるので、そう書く。
-            note = ("なお、鍵を指定しているためパスワードは使っていません。"
-                    if self.password else "")
+            note = self.KEY_NOT_PASSWORD_NOTE if self.password else ""
             return ("認証失敗: 指定した鍵がユーザー %s では受け付けられません"
                     "でした。機器側の authorized_keys にこの鍵の公開鍵が"
                     "登録されているか、ユーザー名が合っているかを"
@@ -1324,11 +1326,15 @@ class SSHConnection(QObject):
             if not self.username or tried_interactively:
                 return self._fail(self._auth_failure_message(), client,
                                   transports)
+            # 鍵とパスワードの両方があるときは、パスワードも試されたと
+            # 誤解されないよう _auth_failure_message と同じ添え書きを付ける
+            note = ("。" + self.KEY_NOT_PASSWORD_NOTE
+                    if self.ssh_key and self.password else "")
             return self._fail(
                 "認証失敗: 機器が、設定した認証方式（%s）を受け付けません。"
-                "機器が受け付ける方式: %s"
+                "機器が受け付ける方式: %s%s"
                 % ("鍵" if self.ssh_key else "パスワード",
-                   ", ".join(allowed) or "（不明）"),
+                   ", ".join(allowed) or "（不明）", note),
                 client, transports)
         except paramiko.AuthenticationException:
             return self._fail(self._auth_failure_message(), client, transports)

@@ -152,6 +152,43 @@ class SSHAuthMethodListFromDeviceTest(unittest.TestCase):
             "認証失敗: 機器が、設定した認証方式（パスワード）を受け付けません。"
             "機器が受け付ける方式: publickey, hostbased"])
 
+    KEY_NOTE = "なお、鍵を指定しているためパスワードは使っていません。"
+
+    def test_key_and_password_mismatch_says_the_password_was_not_used(self):
+        """鍵とパスワードの両方があるとき、方式の不一致の文言にも添え書きが付くこと。"""
+        key_path = self._key_path()
+        for allowed in ("password,keyboard-interactive", "password"):
+            with self.subTest(allowed):
+                returned, errors = self._connect(
+                    allowed, ssh_key=key_path, password="stored-but-unused")
+
+                self.assertFalse(returned)
+                self.assertEqual(errors, [
+                    "認証失敗: 機器が、設定した認証方式（鍵）を受け付けません。"
+                    "機器が受け付ける方式: %s。" % allowed.replace(",", ", ")
+                    + self.KEY_NOTE])
+
+    def test_key_only_mismatch_has_no_password_note(self):
+        """鍵だけのときは、方式の不一致の文言に添え書きが付かないこと。"""
+        key_path = self._key_path()
+        for allowed in ("password,keyboard-interactive", "password"):
+            with self.subTest(allowed):
+                returned, errors = self._connect(allowed, ssh_key=key_path)
+
+                self.assertFalse(returned)
+                self.assertEqual(errors, [
+                    "認証失敗: 機器が、設定した認証方式（鍵）を受け付けません。"
+                    "機器が受け付ける方式: %s" % allowed.replace(",", ", ")])
+
+    def test_password_only_mismatch_has_no_password_note(self):
+        """パスワードだけのときは、方式の不一致の文言に添え書きが付かないこと。"""
+        returned, errors = self._connect("publickey", password="s3cret")
+
+        self.assertFalse(returned)
+        self.assertEqual(errors, [
+            "認証失敗: 機器が、設定した認証方式（パスワード）を受け付けません。"
+            "機器が受け付ける方式: publickey"])
+
 
 if __name__ == "__main__":
     unittest.main()
