@@ -68,6 +68,21 @@ class LegacyImportKeepsBytesTest(unittest.TestCase):
                         "今の known_hosts の行が書き換わった: %r" % after[:40])
         self.assertEqual(after, current + (old_line + "\n").encode("utf-8"))
 
+    def test_imported_lines_are_appended_as_utf8(self):
+        """旧ファイルの日本語の行（UTF-8）は、UTF-8 のまま後ろへ足されること。"""
+        current = (self._line(HOST, self.key_a) + "\r\n").encode("cp932")
+        self.new_kh.write_bytes(current)
+        old_lines = ["# 旧ツールのメモ（2025）",
+                     self._line("大阪-sw", self.key_c)]
+        self.old_kh.write_bytes(
+            "".join(l + "\n" for l in old_lines).encode("utf-8"))
+
+        after = self._import()
+
+        self.assertEqual(
+            after,
+            current + "".join(l + "\n" for l in old_lines).encode("utf-8"))
+
     def test_bom_is_dropped_and_missing_newline_is_added(self):
         """先頭の BOM は外し、末尾に改行の無い最後の行と引き継ぐ行がつながらないこと。"""
         body = (self._line(HOST, self.key_a)).encode("cp932")
