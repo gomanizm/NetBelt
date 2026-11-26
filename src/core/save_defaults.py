@@ -49,6 +49,15 @@ def safe_file_name(name, fallback):
     fallback を、予約デバイス名なら先頭に _ を足した名前を返す。
     """
     safe = _UNSAFE_FILE_NAME_CHARS.sub("_", name or "").rstrip(". ")
+    # Windows のネイティブの保存ダイアログは、名前欄の %NAME% を「保存」で
+    # 環境変数として展開する（%TEMP%x.txt は TEMP の隣へ書かれる）。設定済みの
+    # 変数を指す参照があれば % をすべて _ にする。対にならない % や未設定の
+    # 名前（100%.txt など）はそのまま残るので変えない
+    references = safe.split("%")[1:-1]
+    if references:
+        names = {key.upper() for key in os.environ}
+        if any(part.upper() in names for part in references):
+            safe = safe.replace("%", "_")
     if safe in ("", ".", ".."):
         return fallback
     if unsafe_name_reason(safe) is not None:
