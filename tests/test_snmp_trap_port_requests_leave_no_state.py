@@ -165,6 +165,23 @@ class SnmpTrapPortRequestsLeaveNoStateTest(unittest.TestCase):
                 if int(k) in (1, 2)}
 
     @staticmethod
+    def _mp_cache_sizes(engine):
+        return {int(k): len(mp._cache._Cache__stateReferenceIndex)
+                for k, mp in engine.message_processing_subsystems.items()}
+
+    @staticmethod
+    def _unknown_pdu_counter(engine):
+        (counter,) = engine.get_mib_builder().import_symbols(
+            "__SNMP-MPD-MIB", "snmpUnknownPDUHandlers")
+        return counter
+
+    def _flood(self, sender, port, rounds=20):
+        for _ in range(rounds):
+            for packet in _requests():
+                sender.sendto(packet, ("127.0.0.1", port))
+            time.sleep(0.002)
+
+    @staticmethod
     def _seen(got, marker):
         return any(vb.get("value") == marker
                    for trap in got for vb in trap.get("varbinds", []))
@@ -181,13 +198,10 @@ class SnmpTrapPortRequestsLeaveNoStateTest(unittest.TestCase):
         m, port, got = self._start()
         engine = m.trap_receiver._engine
         before = self._security_cache_sizes(engine)
+        mp_before = self._mp_cache_sizes(engine)
         sender = self._sender()
 
-        rounds = 50     # 7 種類 x 50 = 350 通
-        for _ in range(rounds):
-            for packet in _requests():
-                sender.sendto(packet, ("127.0.0.1", port))
-            time.sleep(0.002)
+        self._flood(sender, port, rounds=50)    # 7 種類 x 50 = 350 通
         # 後ろに印の Trap を送り、それが届いた時点で前の要求も処理済み
         sender.sendto(_notification(0xA7, b"mark-after-requests"),
                       ("127.0.0.1", port))
@@ -196,6 +210,9 @@ class SnmpTrapPortRequestsLeaveNoStateTest(unittest.TestCase):
 
         self.assertEqual(self._security_cache_sizes(engine), before,
                          "要求 PDU の控えが残っている")
+        # セキュリティモデルだけでなく、メッセージ処理（MP）の控えも残さない
+        self.assertEqual(self._mp_cache_sizes(engine), mp_before,
+                         "要求 PDU の MP の控えが残っている")
         self.assertEqual(self._drain(sender), [], "要求に応答を返した")
         self.assertTrue(m.trap_receiver.isRunning())
 
@@ -228,6 +245,8 @@ class SnmpTrapPortRequestsLeaveNoStateTest(unittest.TestCase):
         engine = m.trap_receiver._engine
         before = {int(k): len(model._cache._Cache__cache_entries)
                   for k, model in engine.security_models.items()}
+        counter = self._unknown_pdu_counter(engine)
+        counted_before = int(counter.syntax)
 
         async def ask():
             client = SnmpEngine()
@@ -247,6 +266,45 @@ class SnmpTrapPortRequestsLeaveNoStateTest(unittest.TestCase):
         after = {int(k): len(model._cache._Cache__cache_entries)
                  for k, model in engine.security_models.items()}
         self.assertEqual(after, before, "v3 の要求の控えが残っている")
+        # 直す前と同じく、v3 の要求 1 通を snmpUnknownPDUHandlers に 1 件数える
+        self.assertEqual(int(self._unknown_pdu_counter(engine).syntax),
+                         counted_before + 1)
+
+    def test_failure_inside_pysnmp_stays_inside_the_request_handler(self):
+        """pysnmp の内側の形が変わって例外が出ても、受け手の外へ出さず受信が続く"""
+        m, port, got = self._start()
+        engine = m.trap_receiver._engine
+        info = engine.message_dispatcher._MsgAndPduDispatcher__transportInfo
+
+        def gone(_state_reference):
+            raise AttributeError("pop_by_state_reference")
+
+        for model in (0, 1):
+            cache = engine.message_processing_subsystems[model]._cache
+            patcher = unittest.mock.patch.object(
+                cache, "pop_by_state_reference", gone, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sender = self._sender()
+        self._flood(sender, port)
+        sender.sendto(_notification(0xA7, b"mark-after-broken-requests"),
+                      ("127.0.0.1", port))
+        self.assertTrue(self._pump(
+            lambda: self._seen(got, "mark-after-broken-requests")),
+            "要求のあとの Trap が届かない")
+        self.assertEqual(len(info), 0, "受け手の例外が pysnmp へ漏れた")
+        self.assertTrue(m.trap_receiver.isRunning())
+
+    def test_failed_request_registration_does_not_stop_trap_receiving(self):
+        """要求 PDU の受け手を登録できなくても、Trap の受信は始まる"""
+        with unittest.mock.patch("core.snmp_manager._request_pdu_types",
+                                 side_effect=RuntimeError("no such PDU class")):
+            m, port, got = self._start()
+        sender = self._sender()
+        sender.sendto(_notification(0xA7, b"mark-unregistered"),
+                      ("127.0.0.1", port))
+        self.assertTrue(self._pump(lambda: self._seen(got, "mark-unregistered")),
+                        "Trap が届かない")
 
     def test_stopping_removes_the_request_registration(self):
         from pysnmp.proto import rfc1905

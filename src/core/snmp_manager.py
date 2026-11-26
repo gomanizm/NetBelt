@@ -117,7 +117,7 @@ def _discard_requests(engine):
         engine.message_dispatcher.register_context_engine_id(
             b"", _request_pdu_types(), discard_request)
     except Exception:
-        pass    # 登録できなくても Trap の受信は続ける（控えが残る今の動きに戻るだけ）
+        pass    # 登録できなくても Trap の受信は続ける（控えが残る、直す前の動きに戻るだけ）
 
 
 try:
