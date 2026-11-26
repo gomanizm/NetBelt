@@ -64,7 +64,7 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         notes = ("## 変更点\n\n"
                  "- 修正 A\n\n"
                  "![logo](%s)\n\n"
-                 '<img src="%s">\n' % (url, url))
+                 '<img src="%s"/>\n' % (url, url))
         dialog = self._open({"version": "9.9.9", "release_notes": notes})
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QTextDocument
@@ -82,6 +82,105 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         text = dialog.notes_text.toPlainText()
         self.assertIn("修正 A", text)
         self.assertNotIn("##", text)
+
+    def test_high_dpi_paint_does_not_look_up_2x_image_files(self):
+        """拡大率 2 で描いても、画像の名前から @2x のファイルを探さないこと。
+
+        Qt の既定の画像の描き方は、描画先の devicePixelRatio が 1 を超えると
+        「<名前>@2x.<拡張子>」をファイルで探し、見つかればその名前で資源を
+        求める。a.png と a@2x.png を置いて、欄に @2x の名前が届かないことを見る。
+        """
+        from unittest import mock
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QColor, QImage, QPainter
+        from ui.dialogs import update_dialog
+        d = tempfile.mkdtemp(prefix="nb-notes-2x-")
+        for name in ("a.png", "a@2x.png"):
+            img = QImage(32, 40, QImage.Format.Format_RGB32)
+            img.fill(QColor(1, 2, 3))
+            self.assertTrue(img.save(os.path.join(d, name)))
+        url = QUrl.fromLocalFile(os.path.join(d, "a.png")).toString()
+        requested = []
+        original = update_dialog._ReleaseNotesView.loadResource
+
+        def spy(view, rtype, res_url):
+            requested.append(res_url.toString())
+            return original(view, rtype, res_url)
+
+        with mock.patch.object(update_dialog._ReleaseNotesView,
+                               "loadResource", spy):
+            dialog = self._open({"version": "9.9.9",
+                                 "release_notes": "![x](%s)\n" % url})
+            target = QImage(400, 400, QImage.Format.Format_ARGB32)
+            target.setDevicePixelRatio(2.0)
+            painter = QPainter(target)
+            dialog.notes_text.document().drawContents(painter)
+            painter.end()
+        self.assertFalse([u for u in requested if "@2x" in u],
+                         "@2x の画像を探した: %r" % (requested,))
+
+    def test_release_notes_do_not_read_stylesheet_files(self):
+        """本文の <link rel="stylesheet"> が指すファイルを読まないこと。"""
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QTextDocument
+        path = os.path.join(tempfile.mkdtemp(prefix="nb-notes-css-"), "a.css")
+        with open(path, "wb") as f:
+            f.write(b"p { color: #ff0000; }\n")
+        url = QUrl.fromLocalFile(path).toString()
+        notes = ('<link rel="stylesheet" type="text/css" href="%s"/>\n\n'
+                 "text\n" % url)
+        dialog = self._open({"version": "9.9.9", "release_notes": notes})
+        res = dialog.notes_text.document().resource(
+            QTextDocument.ResourceType.StyleSheetResource.value, QUrl(url))
+        content = bytes(res) if res is not None else b""
+        self.assertNotIn(b"#ff0000", content,
+                         "スタイルシートのファイルを読んだ: %r" % (content,))
+
+    def test_link_title_tooltip_is_not_shown(self):
+        """リンクの題のツールチップを出さないこと（題の <img> を描かない）。"""
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtGui import QHelpEvent
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QApplication, QToolTip
+        notes = '[link](https://example.invalid/x "<b>tip</b>")\n'
+        dialog = self._open({"version": "9.9.9", "release_notes": notes})
+        view = dialog.notes_text
+        pos = view.cursorRect(view.document().find("link")).center()
+        self.addCleanup(QToolTip.hideText)
+        for target in (view.viewport(), view):
+            QToolTip.hideText()
+            QApplication.sendEvent(target, QHelpEvent(
+                QEvent.Type.ToolTip, pos, view.viewport().mapToGlobal(pos)))
+            QTest.qWait(50)
+            self.assertFalse(QToolTip.isVisible() and "tip" in QToolTip.text(),
+                             "リンクの題をツールチップに出した: %r"
+                             % (QToolTip.text(),))
+
+    def test_skip_confirm_shows_version_as_text(self):
+        """スキップの確認が、版のタグの形の文字を平文のまま出すこと。"""
+        from unittest import mock
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QMessageBox
+        dialog = self._open({"version": TAGGED})
+        shown = []
+
+        def fake_exec(box):
+            shown.append((box.textFormat(), box.text()))
+            return QMessageBox.StandardButton.No.value
+
+        def fake_question(parent, title, text, *args, **kwargs):
+            # 静的な question は既定の AutoText で描く
+            shown.append((Qt.TextFormat.AutoText, text))
+            return QMessageBox.StandardButton.No
+
+        with mock.patch.object(QMessageBox, "exec", fake_exec), \
+                mock.patch.object(QMessageBox, "question", fake_question):
+            dialog.skip_button.click()
+        self.assertEqual(len(shown), 1, shown)
+        self.assertEqual(shown[0][0], Qt.TextFormat.PlainText)
+        self.assertIn(TAGGED, shown[0][1])
+        # 「いいえ」ならスキップしない（ダイアログは開いたまま）
+        self.assertTrue(dialog.isVisible())
 
 
 class SettingsDialogSkippedVersionTest(unittest.TestCase):

@@ -8,8 +8,9 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QProgressBar, QTextEdit, QWidget, QMessageBox
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QByteArray
-from PyQt6.QtGui import QFont, QImage, QTextDocument
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QByteArray, QObject, QSizeF, QEvent
+from PyQt6.QtGui import (
+    QFont, QImage, QTextDocument, QTextFormat, QTextObjectInterface)
 from core.version_manager import (
     VersionManager, running_from_source, SOURCE_RUN_MESSAGE)
 
@@ -20,13 +21,39 @@ from core.version_manager import (
 _RUNNING_DOWNLOADS = set()
 
 
+class _NoImageHandler(QObject, QTextObjectInterface):
+    """文書の中の画像を描かない（名前からファイルを探しに行かせない）。"""
+
+    def intrinsicSize(self, doc, pos, fmt):
+        return QSizeF(1, 1)
+
+    def drawObject(self, painter, rect, doc, pos, fmt):
+        pass
+
+
 class _ReleaseNotesView(QTextEdit):
     """リリースノートの欄。画像などの資源を読みに行かない。
 
     本文は GitHub から来る。![x](パス) があると、ダイアログを開いただけで
     ローカルや UNC のファイルを開いていた。空の値を返すと Qt が自分で
     ファイルを読みに行くので、画像には 1 ピクセルの透明な画像を返す。
+
+    Qt の既定の画像の描き方は、画面の拡大率が 1 を超えると loadResource を
+    通さずに「<名前>@2x.<拡張子>」の有無をファイルで調べるので、画像は
+    何も描かない処理に任せる。リンクの題のツールチップも、題の <img> が
+    指すパスを開くので出さない。
     """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._image_handler = _NoImageHandler(self)
+        self.document().documentLayout().registerHandler(
+            QTextFormat.ObjectTypes.ImageObject.value, self._image_handler)
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ToolTip:
+            return True
+        return super().event(e)
 
     def loadResource(self, rtype, url):
         if rtype == QTextDocument.ResourceType.ImageResource.value:
@@ -497,15 +524,21 @@ class UpdateDialog(QDialog):
     
     def _on_skip_clicked(self):
         """スキップボタンがクリックされた"""
-        reply = QMessageBox.question(
-            self,
+        # 版はリリースのタグ由来。表示より前に平文にしておく（静的な
+        # question は既定の AutoText で描き、<img> の指すパスを開く）
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
             "確認",
             f"バージョン v{self.update_info.get('version')} をスキップしますか？\n\n"
             "次のバージョンがリリースされるまで、この更新は表示されません。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            self
         )
-        
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        reply = QMessageBox.StandardButton(box.exec())
+        box.deleteLater()
+
         if reply == QMessageBox.StandardButton.Yes:
             self.done(self.SKIP_VERSION)
     
