@@ -1091,12 +1091,15 @@ class MainWindow(QMainWindow):
         def connect_thread():
             try:
                 success = serial_conn.connect()
-                if not success:
+                # 接続待ちの間にタブが閉じられると接続オブジェクトは破棄済みで、
+                # emit が RuntimeError になる。捨てた接続の失敗は知らせない
+                if not success and not sip.isdeleted(serial_conn):
                     # GUIスレッド外からウィジェットを直接触らない。
                     # 既に append_output へ接続済みのシグナルへ流す。
                     serial_conn.output_received.emit("\r\n接続失敗\r\n")
             except Exception as e:
-                serial_conn.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
+                if not sip.isdeleted(serial_conn):
+                    serial_conn.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
         
         threading.Thread(target=connect_thread, daemon=True).start()
     
