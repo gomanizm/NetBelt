@@ -114,7 +114,7 @@ class SSHAuthMethodListFromDeviceTest(unittest.TestCase):
         return returned, errors
 
     def test_escape_sequences_in_method_names_are_not_shown(self):
-        """ESC・改行・そのほかの制御文字を含む方式名は文言に載らず、ふつうの名前は載ること。"""
+        """ESC・改行・そのほかの制御文字や ASCII でない文字を含む方式名は文言に載らず、ふつうの名前は載ること。"""
         # パスワードでも鍵でも方式の不一致になるよう、password と publickey は入れない
         allowed = ",".join([
             "hostbased",
@@ -123,6 +123,9 @@ class SSHAuthMethodListFromDeviceTest(unittest.TestCase):
             "nul" + chr(0) + "byte",
             "del" + chr(0x7F),
             chr(0x9B) + "2J",
+            # 印字できても ASCII でない名前（ä を含む名前、日本語の名前）も載せない
+            "p" + chr(0xE4) + "ssword",
+            "送信エラー",
             "gssapi-with-mic",
         ])
         cases = (("password", lambda: {"password": "s3cret"}),
