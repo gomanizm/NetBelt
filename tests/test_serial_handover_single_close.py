@@ -88,6 +88,18 @@ class _SignallingLock:
         return False
 
 
+class _ParkingQueue:
+    """dispose() を、印を立てた後・serial_conn を読む前（old_queue.put）で止める。"""
+
+    def __init__(self):
+        self.parked = threading.Event()
+        self.go = threading.Event()
+
+    def put(self, item):
+        self.parked.set()
+        self.go.wait(5)
+
+
 class SerialHandoverSingleCloseTest(unittest.TestCase):
     def _conn(self):
         from core.serial_connection import SerialConnection
@@ -229,6 +241,91 @@ class SerialHandoverSingleCloseTest(unittest.TestCase):
         self.assertIsNone(conn.serial_conn)
         self.assertEqual(self.errors, [])
         self.assertFalse(any("エラー" in s for s in self.outputs))
+        self.assertEqual(self.connected_count, 0)
+
+    def test_disconnect_after_assignment_does_not_announce(self):
+        """serial_conn へ入れて錠を放した直後に disconnect が走っても（_disposed は
+        戻るが _should_stop は立ったまま）、閉じるのは 1 回だけで、成立させない。"""
+        conn = self._conn()
+        opened = []
+
+        def open_port(*args, **kwargs):
+            port = _IdlePort()
+            port.reapply_may_finish.set()
+            opened.append(port)
+            return port
+
+        gate = _ReleaseSignallingLock(conn._baud_lock)
+        conn._baud_lock = gate
+        with mock.patch("core.serial_connection.serial.Serial",
+                        side_effect=open_port):
+            worker, result = self._start_connect(conn)
+            self.assertTrue(gate.released.wait(5), "connect が錠を放さない")
+            conn.disconnect()
+            gate.resume.set()
+            worker.join(5)
+        self.assertFalse(worker.is_alive(), "connect が戻らない")
+        port = opened[0]
+        self.assertFalse(port.is_open)
+        self.assertEqual(port.close_calls, 1, "同じポートを 2 回閉じている")
+        self.assertFalse(result["ok"], "切断されたのに接続成功を返している")
+        self.assertFalse(conn.is_connected)
+        self.assertEqual(self.connected_count, 0, "connected を出している")
+        self.assertFalse(any("接続しました" in s for s in self.outputs))
+        self.assertIsNone(conn._read_thread)
+
+    def test_cleanup_still_running_never_sees_the_port_connect_closes(self):
+        """後始末が印を立てたあと・serial_conn を読む前で止まっている間に connect が
+        代入を通ったら、connect がポートを閉じ、後始末はそのポートを見ない。"""
+        conn = self._conn()
+        opened = []
+        parking = _ParkingQueue()
+        cleanup_done = threading.Event()
+
+        class _SlowClosePort(_IdlePort):
+            def close(port):
+                port.close_calls += 1
+                if port.close_calls == 1:
+                    # connect の close の最中に後始末を先へ進める
+                    parking.go.set()
+                    cleanup_done.wait(5)
+                port.is_open = False
+
+        def open_port(*args, **kwargs):
+            port = _SlowClosePort()
+            port.reapply_may_finish.set()
+            opened.append(port)
+            return port
+
+        def cleanup():
+            conn.dispose()
+            cleanup_done.set()
+
+        real = conn._baud_lock
+        gate = _SignallingLock(real)
+        conn._baud_lock = gate
+        conn._send_queue = parking
+        real.acquire()
+        try:
+            with mock.patch("core.serial_connection.serial.Serial",
+                            side_effect=open_port):
+                worker, result = self._start_connect(conn)
+                self.assertTrue(gate.reached.wait(5),
+                                "connect が serial_conn へ入れる手前まで来ない")
+                cleaner = threading.Thread(target=cleanup, daemon=True)
+                cleaner.start()
+                self.assertTrue(parking.parked.wait(5), "dispose が途中まで来ない")
+        finally:
+            real.release()
+        worker.join(5)
+        cleaner.join(5)
+        self.assertFalse(worker.is_alive(), "connect が戻らない")
+        self.assertFalse(cleaner.is_alive(), "dispose が戻らない")
+        port = opened[0]
+        self.assertFalse(port.is_open)
+        self.assertEqual(port.close_calls, 1, "後始末も同じポートを閉じている")
+        self.assertFalse(result["ok"])
+        self.assertIsNone(conn.serial_conn)
         self.assertEqual(self.connected_count, 0)
 
 
