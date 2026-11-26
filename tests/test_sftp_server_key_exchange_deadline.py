@@ -139,14 +139,33 @@ class SftpServerKeyExchangeDeadlineTest(unittest.TestCase):
         return sock
 
     def test_a_connection_that_stalls_after_its_kexinit_is_closed(self):
-        self._start(banner=0.5, auth=1.0)
-        sock = self._stall_after_kexinit()
-        self.assertTrue(self._closed_within(sock, 6.0),
+        # 期限は 1.0 + 2.0 = 3.0 秒。片方だけ（1.0・2.0 秒）でも、期限の後にもう一度
+        # 認証の期限を待つ形（5.0 秒）でもないことを、閉じた時刻で確かめる
+        import contextlib
+        import io
+        import core.sftp_server as sftp_server
+        # 診断の行の間引きを、このテストだけの新しい状態にする（ほかのテストの行で
+        # 上限に達していても、この接続の行が省かれないようにする）
+        limiter = mock.patch.object(sftp_server, "_diag_log", sftp_server._LogLimiter())
+        limiter.start()
+        self.addCleanup(limiter.stop)
+        self._start(banner=1.0, auth=2.0)
+        started = time.monotonic()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            sock = self._stall_after_kexinit()
+            closed = self._closed_within(sock, 4.3)
+        self.assertTrue(closed,
                         "KEXINIT を送って黙る接続が、鍵交換の期限を過ぎても閉じられない")
+        self.assertIn("Client handler error: Negotiation failed.", out.getvalue(),
+                      "期限で切った接続が、今ある Client handler error の行へ流れていない")
+        self.assertGreaterEqual(time.monotonic() - started, 2.6,
+                                "鍵交換の期限（banner + auth）より前に閉じられた")
         self.assertEqual(self._wait_held(0), 0, "閉じた接続の枠が返らない")
 
     def test_a_banner_sent_one_byte_at_a_time_is_closed(self):
-        self._start(banner=0.5, auth=1.0)
+        self._start(banner=1.0, auth=2.0)
+        started = time.monotonic()
         sock = self._raw()
         stop = threading.Event()
         self.addCleanup(stop.set)
@@ -159,8 +178,10 @@ class SftpServerKeyExchangeDeadlineTest(unittest.TestCase):
                     return
 
         threading.Thread(target=trickle, daemon=True).start()
-        self.assertTrue(self._closed_within(sock, 6.0),
+        self.assertTrue(self._closed_within(sock, 4.3),
                         "改行の無いバイトを少しずつ送る接続が閉じられない")
+        self.assertGreaterEqual(time.monotonic() - started, 2.6,
+                                "鍵交換の期限（banner + auth）より前に閉じられた")
         self.assertEqual(self._wait_held(0), 0, "閉じた接続の枠が返らない")
 
     def test_a_slow_key_exchange_inside_the_deadline_still_logs_in(self):

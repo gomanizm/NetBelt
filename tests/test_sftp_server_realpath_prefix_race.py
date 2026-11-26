@@ -82,6 +82,20 @@ class SftpServerRealpathPrefixRaceTest(unittest.TestCase):
         self.assertEqual(self.handler._get_real_path("/newdir/b.txt"), self.target)
         self.assertEqual(len(calls), 1)
 
+    def test_an_input_that_already_has_the_prefix_is_not_retried(self):
+        from core.sftp_server import _resolve_real_path
+        calls = []
+        answer = LONG_PREFIX + self.target
+
+        def fake_realpath(path, *args, **kwargs):
+            calls.append(path)
+            return answer
+
+        with mock.patch("os.path.realpath", fake_realpath):
+            self.assertEqual(_resolve_real_path(LONG_PREFIX + self.target), answer)
+        # 入力に \\?\ が付いていれば、結果に付いていてもやり直さない
+        self.assertEqual(len(calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
