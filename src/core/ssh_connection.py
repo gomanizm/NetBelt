@@ -1306,14 +1306,21 @@ class SSHConnection(QObject):
             # 機器がその認証方式を受け付けない（AuthenticationException の
             # 子なので先に受ける）。パスワードの誤りと表示すると、正しい
             # パスワードを疑って入れ直し続けることになる
-            if not self.username:
+            allowed = list(e.allowed_types or [])
+            # パスワードで繋いでいて機器が keyboard-interactive を許すときは、
+            # paramiko が同じパスワードを keyboard-interactive で試し、それも
+            # 通らなかったときにだけここへ来る。方式は受け付けられているので、
+            # パスワードの誤りとして今までどおりの文言を出す
+            tried_interactively = (not self.ssh_key
+                                   and "keyboard-interactive" in allowed)
+            if not self.username or tried_interactively:
                 return self._fail(self._auth_failure_message(), client,
                                   transports)
             return self._fail(
                 "認証失敗: 機器が、設定した認証方式（%s）を受け付けません。"
                 "機器が受け付ける方式: %s"
                 % ("鍵" if self.ssh_key else "パスワード",
-                   ", ".join(e.allowed_types or []) or "（不明）"),
+                   ", ".join(allowed) or "（不明）"),
                 client, transports)
         except paramiko.AuthenticationException:
             return self._fail(self._auth_failure_message(), client, transports)
