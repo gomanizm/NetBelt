@@ -12,6 +12,7 @@ ERROR 0 の文面にして相手へ送っていた。open() の OSError は real
 確かめ方: 127.0.0.1 の実ソケット。
 """
 import os
+import re
 import shutil
 import socket
 import struct
@@ -31,16 +32,16 @@ def _req(op, filename):
     return struct.pack("!H", op) + filename.encode() + b"\x00octet\x00"
 
 
-def _fragments(path):
-    """パスの断片（区切りで分けた、3 文字以上の要素）。大小は無視して比べる"""
-    parts = os.path.normcase(os.path.realpath(path)).replace("/", "\\").split("\\")
-    return [p for p in parts if len(p) >= 3]
+# ルートのフォルダ名の頭。一時フォルダの途中の名前や英語の文面と重ならない、長く一意な綴り
+_ROOT_PREFIX = "nb-tftp-errtext-hidden-root-"
+# ドライブの綴り（C: など）
+_DRIVE = re.compile(r"[A-Za-z]:")
 
 
 class ErrorTextHidesPathsTest(unittest.TestCase):
 
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix="nb-tftp-errtext-")
+        self.root = tempfile.mkdtemp(prefix=_ROOT_PREFIX)
         self.addCleanup(shutil.rmtree, self.root, True)
         os.mkdir(os.path.join(self.root, "adir"))
         self.events = []
@@ -67,9 +68,20 @@ class ErrorTextHidesPathsTest(unittest.TestCase):
         return reply[4:].rstrip(b"\x00").decode("utf-8")
 
     def _assert_no_path(self, text):
-        low = os.path.normcase(text).replace("/", "\\")
-        for part in _fragments(self.root):
-            self.assertNotIn(part, low, "相手へ返す文面にこの PC のパスが載っている: %r" % text)
+        """区切り文字・ドライブの綴り・ルートの実パスとフォルダ名が載っていないこと。
+
+        パスの要素の部分一致では見ない。一時フォルダの途中の名前（tory・miss など）が
+        固定の英語の文面の一部だと、製品と無関係に落ちるため。大小は無視して比べる
+        """
+        msg = "相手へ返す文面にこの PC のパスが載っている: %r" % text
+        self.assertNotIn("\\", text, msg)
+        self.assertNotIn("/", text, msg)
+        self.assertIsNone(_DRIVE.search(text), msg)
+        low = os.path.normcase(text)
+        for path in (self.root, os.path.realpath(self.root)):
+            self.assertNotIn(os.path.normcase(path), low, msg)
+            self.assertNotIn(os.path.normcase(os.path.basename(path)), low, msg)
+        self.assertNotIn(os.path.normcase(_ROOT_PREFIX), low, msg)
 
     def _wait_protocol_error(self):
         end = time.monotonic() + 3
