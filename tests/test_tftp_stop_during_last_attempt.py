@@ -10,7 +10,7 @@
 
 確かめ方: 127.0.0.1 のみ。timeout 1 秒・再送 1 回に縮め、確立後に黙る。
 サーバーが再送した（＝最後の試行に入った）ことをクライアントで受けてから
-0.5 秒後に停止する。停止しないときは、今までどおりタイムアウトになること。
+0.1 秒後に停止する。停止しないときは、今までどおりタイムアウトになること。
 """
 import os
 import shutil
@@ -93,7 +93,9 @@ class StopDuringLastAttemptTest(unittest.TestCase):
         self.assertEqual(_head(c.recvfrom(1024)[0]), (OP_ACK, 1))
 
     def _stop_in_last_attempt(self):
-        time.sleep(0.5)
+        # 再送を受けた後なら止める時期は問わない。待ちを短くして、停止の印が
+        # 立つ前に締切（再送の 1 秒後）を過ぎてしまうことへの余裕を広げる
+        time.sleep(0.1)
         self.assertTrue(self.srv.stop())
 
     def test_download_stopped_in_last_attempt_is_interrupted(self):
