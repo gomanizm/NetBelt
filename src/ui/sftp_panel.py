@@ -64,7 +64,8 @@ class SFTPPanel(QWidget):
     # 答えるまで終了が止まるうえ、そのとき接続は既に切ってある。
     _closing = False
 
-    # 機器から届く文字列を表示に使う上限（文字数。clip_for_display）
+    # 機器から届く文字列のうち表示に残す本文の上限（文字数。clip_for_display。
+    # 超えたときは省略の添え書きが加わるので、表示する文はこれより長くなる）
     ERROR_DISPLAY_LIMIT = 500
 
     # settings.sftp の既定値。src/resources/default_config.json に合わせてある
@@ -636,7 +637,8 @@ class SFTPPanel(QWidget):
     
     @staticmethod
     def clip_for_display(text: str) -> str:
-        """表示に使う文を ERROR_DISPLAY_LIMIT 文字に収める（超えた分は真ん中を省く）
+        """上限を超える文は、本文を先頭と末尾の計 ERROR_DISPLAY_LIMIT 文字に切り、
+        あいだに省いた文字数の添え書きを挟む（返す文は添え書きの分だけ上限より長い）
 
         機器から届く文字列はいくらでも長くなりうる。そのまま出すと組版で
         GUI が止まり、折り返さない表示がパネルの最小幅を広げる。末尾には
