@@ -195,7 +195,13 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
             defaults.append(box.standardButton(default) if default else None)
             return QMessageBox.StandardButton.Yes.value
 
-        with mock.patch.object(QMessageBox, "exec", fake_exec):
+        def fake_question(*args, **kwargs):
+            # 静的な question は実物の箱を開いて待つ。テストを固まらせない
+            defaults.append("static question")
+            return QMessageBox.StandardButton.Yes
+
+        with mock.patch.object(QMessageBox, "exec", fake_exec), \
+                mock.patch.object(QMessageBox, "question", fake_question):
             dialog.skip_button.click()
         self.assertEqual(defaults, [QMessageBox.StandardButton.No])
         self.assertEqual(dialog.result(), UpdateDialog.SKIP_VERSION)
@@ -211,13 +217,26 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
         import zipfile
         from PyQt6.QtCore import QUrl
         from PyQt6.QtWidgets import QApplication
-        secret = b"NB-TEST-FILE-" + b"0123456789abcdef" * 4
-        path = os.path.join(tempfile.mkdtemp(prefix="nb-notes-copy-"), "a.png")
-        with open(path, "wb") as f:
-            f.write(secret)
-        url = QUrl.fromLocalFile(path).toString()
-        dialog = self._open({"version": "9.9.9",
-                             "release_notes": "before\n\n![x](%s)\n\nafter\n" % url})
+        folder = tempfile.mkdtemp(prefix="nb-notes-copy-")
+        secrets = []
+        names = []
+        for i, as_url in enumerate((True, False)):
+            secret = b"NB-TEST-FILE-%d-" % i + b"0123456789abcdef" * 4
+            path = os.path.join(folder, "a%d.png" % i)
+            with open(path, "wb") as f:
+                f.write(secret)
+            secrets.append(secret)
+            # 1 つ目は file の URL、2 つ目は素のパス。画像が 2 つあれば、
+            # 先頭の 1 つだけを先に求める誤りも見える
+            names.append(QUrl.fromLocalFile(path).toString() if as_url
+                         else path.replace(os.sep, "/"))
+        # 素のパスは <> で囲む（一時フォルダの名前に空白があっても画像の記法になる）
+        notes = "before\n\n![x](%s)\n\n![y](<%s>)\n\nafter\n" % tuple(names)
+        dialog = self._open({"version": "9.9.9", "release_notes": notes})
+        doc = dialog.notes_text.document()
+        self.assertEqual(
+            sorted(f.toImageFormat().name() for f in doc.allFormats()
+                   if f.isImageFormat()), sorted(names))
         self.addCleanup(QApplication.clipboard().clear)
         dialog.notes_text.selectAll()
         dialog.notes_text.copy()
@@ -230,8 +249,9 @@ class UpdateDialogUntrustedTextTest(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 pictures = [z.read(n) for n in z.namelist()
                             if n.startswith("Pictures/")]
-        self.assertFalse([p for p in pictures if secret in p],
-                         "画像の記法が指すファイルを読んだ")
+        for secret in secrets:
+            self.assertFalse([p for p in pictures if secret in p],
+                             "画像の記法が指すファイルを読んだ: %r" % (secret[:16],))
 
 
 class SettingsDialogSkippedVersionTest(unittest.TestCase):
