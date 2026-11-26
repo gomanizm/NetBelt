@@ -513,7 +513,9 @@ class TFTPServer:
                     # 照合で ERROR を返した第三者のポートが閉じていても切らない）
                     if not isinstance(e, socket.timeout) and not _is_transient_recv_error(e):
                         raise
-                    if time.monotonic() < deadline:
+                    # 停止要求があれば、締切を過ぎていても先頭の停止の扱いへ戻す
+                    # （最後の試行で回数を使い切り、タイムアウトと通知しないように）
+                    if time.monotonic() < deadline or self._stopping:
                         continue  # 合意した timeout まではまだ待つ（停止確認のため小刻みに戻る）
                     retries += 1
                     if retries > self._retries:
@@ -794,6 +796,9 @@ class TFTPServer:
                 deadline_tries += 1
                 if deadline_tries > 8 or time.monotonic() >= deadline or self._stopping:
                     break  # 無関係パケットが続くとき暴走を防ぐ（締切と停止も見る）
+        # 最後の試行の最中に停止されたときも、ほかの試行のときと同じ停止として返す
+        if self._stopping:
+            raise _ServerStopped()
         raise socket.timeout()
 
     def _handle_rrq(self, pkt, addr):
