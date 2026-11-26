@@ -78,12 +78,15 @@ class _TlsServer:
 
     flowing=True: 相手が切るまで本文を送り続ける。
     flowing=False: 本文の一部だけ送って接続を切る（Content-Length に届かない）。
+    stall_after（flowing=True のときだけ）: 本文をこのバイト数だけ送ったら、
+    接続を開いたまま黙る（受信は次の読み取りで待ち続ける）。
     """
 
-    def __init__(self, cert, key, flowing):
+    def __init__(self, cert, key, flowing, stall_after=None):
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.ctx.load_cert_chain(cert, key)
         self.flowing = flowing
+        self.stall_after = stall_after
         self.stop = threading.Event()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -121,6 +124,10 @@ class _TlsServer:
                              b"Content-Length: 2000000000\r\n"
                              b"Content-Type: application/octet-stream\r\n"
                              b"\r\n")
+                if self.stall_after is not None:
+                    conn.sendall(b"x" * self.stall_after)
+                    self.stop.wait()
+                    return
                 # 少しずつ間を置いて送る。受信が次のチャンクを待っている間に
                 # 中止が来るので、abort() のソケットの閉鎖と読み取りがぶつかる
                 block = b"x" * 65536
@@ -243,6 +250,52 @@ class CancelLogWordingTest(unittest.TestCase):
             self.assertTrue(any(ERROR in ln for ln in self.logs), self.logs)
             self.assertFalse(any(CANCELLED in ln for ln in self.logs),
                              self.logs)
+
+    def test_cancelling_while_the_read_waits_logs_cancelled_not_error(self):
+        """読み取りが相手を待っている間に中止しても「中止しました」になること。
+
+        相手は本文の先頭 16384 バイトだけ送って黙る。受信がそれを受け取って
+        次の読み取りで待っている間に旗 → abort() とすると、受信は旗を見る前に
+        閉じられたソケットの読み取りで失敗し、必ず一般の except 節を通る
+        （流れ続けるサーバーの回と違い、CPU が混んでいても同じ道を通る）。
+        """
+        server = _TlsServer(self.cert, self.key, flowing=True,
+                            stall_after=8192 * 2)
+        self.addCleanup(server.close)
+        mgr = self._manager()
+        flag = {"cancel": False}
+        result = {}
+        received = threading.Event()
+
+        def progress(_percent, downloaded, _total):
+            if downloaded >= 8192 * 2:
+                received.set()
+
+        def run():
+            result["path"] = mgr.download_update(
+                server.url("a.zip"), progress_callback=progress,
+                sha256_url=server.url("a.zip.sha256"),
+                version="9.9.9", cancel_check=lambda: flag["cancel"])
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        self.assertTrue(received.wait(10), "本文の先頭を受け取らない: %r"
+                        % (self.logs,))
+        # 受信が次の読み取りで相手を待つまで置く
+        time.sleep(0.2)
+        # DownloadThread.cancel() と同じ順（旗 → abort()）
+        flag["cancel"] = True
+        mgr.abort()
+        worker.join(10)
+
+        self.assertFalse(worker.is_alive(),
+                         "中止から 10 秒たっても download_update が戻らない: %r"
+                         % (self.logs,))
+        self.assertIsNone(result.get("path"))
+        self.assertEqual(os.listdir(mgr.UPDATE_DIR), [])
+        self.assertEqual([ln for ln in self.logs if ERROR in ln], [],
+                         self.logs)
+        self.assertTrue(any(CANCELLED in ln for ln in self.logs), self.logs)
 
 
 if __name__ == "__main__":
