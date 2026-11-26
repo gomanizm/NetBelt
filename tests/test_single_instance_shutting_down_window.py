@@ -45,7 +45,11 @@ class ShuttingDownWindowIsNotRaisedTest(unittest.TestCase):
     def test_raise_window_leaves_a_shutting_down_window_alone(self):
         """終了処理に入った窓には show・raise・activate を呼ばないこと。"""
         guard = self._guard()
+        from PyQt6.QtCore import Qt
         window = self._mock_window(True)
+        # 最小化中にしておく。判定が「最小化を戻す処理」より後ろにずれると
+        # setWindowState が呼ばれ、下の assert で落ちる
+        window.windowState.return_value = Qt.WindowState.WindowMinimized
         guard.set_window(window)
 
         guard.raise_window()
