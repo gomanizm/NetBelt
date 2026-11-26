@@ -59,11 +59,13 @@ class LogRecordingDialog(QDialog):
         
         # タイトルラベル
         title_label = QLabel(f"【{self.device_name}】のログを記録中")
+        title_label.setTextFormat(Qt.TextFormat.PlainText)  # 機器名をタグとして描かない
         title_label.setStyleSheet("font-weight: bold; font-size: 11pt;")
         layout.addWidget(title_label)
         
         # ファイルパスラベル
         path_label = QLabel(f"保存先: {self.file_path}")
+        path_label.setTextFormat(Qt.TextFormat.PlainText)
         path_label.setWordWrap(True)
         path_label.setStyleSheet(theme.dim_style(self, font_size="9pt"))
         layout.addWidget(path_label)
