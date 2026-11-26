@@ -2837,7 +2837,11 @@ for details.
         print(f"SFTP Error [{device_name}]: {error_message}")
         if not self._is_current_connection(device_name, conn):
             return
-        self.status_bar.showMessage(f"SFTP エラー ({device_name}): {error_message}")
+        # ログには全文を残し、ステータスバーにはパネルと同じく切って出す
+        # （長い文が出ている間は再描画のたびに時間が掛かる）
+        self.status_bar.showMessage(
+            f"SFTP エラー ({device_name}): "
+            f"{SFTPPanel.clip_for_display(error_message)}")
     
     def _check_for_updates_on_startup(self):
         """起動時の更新チェック
