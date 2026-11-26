@@ -7,7 +7,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QPoint, QTimer
 from .device_tree import DeviceTree
 from .terminal_widget import TerminalWidget
-from .sftp_panel import SFTPPanel
+from .sftp_panel import SFTPPanel, _plain_text
 from .sftp_server_panel import SFTPServerPanel
 from .tftp_server_panel import TFTPServerPanel
 from .ftp_server_panel import FTPServerPanel
@@ -2961,8 +2961,10 @@ for details.
             return
         pending_version, zip_path, file_age_hours = best
 
-        # 適用確認ダイアログ
-        reply = QMessageBox.question(
+        # 適用確認ダイアログ。控えの版（リリースのタグ由来）をタグとして
+        # 描かないよう、本文は平文にする
+        reply = _plain_text(
+            QMessageBox.question,
             self,
             "未適用の更新",
             f"前回ダウンロードした更新 v{pending_version}"
