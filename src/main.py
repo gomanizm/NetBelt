@@ -79,7 +79,7 @@ def _setup_logging():
 
 
 def install_excepthook(log_path=None):
-    """未捕捉例外を記録し、利用者へ知らせる。
+    """未捕捉例外を記録し、GUI スレッドの例外ならダイアログで利用者へ知らせる。
 
     PyQt6 は、シグナルから呼ばれたスロットの中で未捕捉例外が起きると
     sys.excepthook を呼んだうえでプロセスを abort する。既定の
