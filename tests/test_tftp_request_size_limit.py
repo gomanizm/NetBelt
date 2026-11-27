@@ -325,6 +325,43 @@ class RefusalNoticesAreThrottledTest(_ServerCase):
         self.assertEqual(total, self.COUNT)
         self.assertEqual(self.spawn.call_count, 0)
 
+    def test_default_interval_is_at_least_one_second(self):
+        # 既定の間隔が 0 に戻ると、1 件ごとの知らせ（GUI が止まる形）に戻る
+        self.assertGreaterEqual(TFTPServer.OVERSIZE_NOTICE_INTERVAL, 1.0)
+
+    def test_burst_with_the_default_interval_is_coalesced(self):
+        # 間隔は既定のまま（上書きしない）。ERROR を COUNT 個受け取った時点で、
+        # 知らせは 1 件（遅い機械で間隔をまたいでも 2 件まで）
+        c = self._client()
+        for i in range(self.COUNT):
+            c.sendto(_padded(OP_WRQ, LIMIT + 1, "/../dflt-%02d.bin" % i)[1],
+                     ("127.0.0.1", self.port))
+        for _ in range(self.COUNT):
+            data, peer = c.recvfrom(65536)
+            self.assertEqual(data[:4], struct.pack("!HH", OP_ERROR, 0))
+        notices = self._wait_events("protocol_error")
+        self.assertGreaterEqual(len(notices), 1)
+        self.assertLessEqual(len(notices), 2,
+                             "既定の間隔で、断った要求ごとに知らせを出しました")
+
+    def test_coalesced_notice_describes_the_last_request(self):
+        # まとめた知らせは、最後に断った要求の大きさと向きを載せる
+        # （先頭の要求や、別々の要求の値が混ざらない）
+        self.srv.OVERSIZE_NOTICE_INTERVAL = 3600.0
+        for pkt in (_padded(OP_WRQ, LIMIT + 1, "/../first.bin")[1],
+                    _padded(OP_WRQ, 700, "/../second.bin")[1],
+                    _padded(OP_RRQ, 600, "/../third.cfg")[1]):
+            # 返事を受け取ってから次を送り、届く順を決める
+            c, data, peer = self._send(pkt)
+            self.assertEqual(data[:4], struct.pack("!HH", OP_ERROR, 0))
+        first = self._wait_events("protocol_error")
+        self.assertEqual(first[0][2], ("", _reason(LIMIT + 1), "upload"))
+        self.srv.OVERSIZE_NOTICE_INTERVAL = 0.0
+        notices = self._wait_events("protocol_error", 2)
+        self.assertEqual(len(notices), 2)
+        self.assertEqual(notices[1][1], "127.0.0.1")
+        self.assertEqual(notices[1][2], ("", _reason(600) + "。ほかに 1 件", "download"))
+
 
 class PanelShowsTheRefusalTest(unittest.TestCase):
     @classmethod
