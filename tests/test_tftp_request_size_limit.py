@@ -338,10 +338,6 @@ class RefusalNoticesAreThrottledTest(_ServerCase):
         self.assertEqual(total, self.COUNT)
         self.assertEqual(self.spawn.call_count, 0)
 
-    def test_default_interval_is_at_least_one_second(self):
-        # 既定の間隔が 0 に戻ると、1 件ごとの知らせ（GUI が止まる形）に戻る
-        self.assertGreaterEqual(TFTPServer.OVERSIZE_NOTICE_INTERVAL, 1.0)
-
     def test_burst_with_the_default_interval_is_coalesced(self):
         # 間隔は既定のまま（上書きしない）。ERROR を COUNT 個受け取った時点で、
         # 知らせは 1 件（遅い機械で間隔をまたいでも 2 件まで）
@@ -374,6 +370,14 @@ class RefusalNoticesAreThrottledTest(_ServerCase):
         self.assertEqual(len(notices), 2)
         self.assertEqual(notices[1][1], "127.0.0.1")
         self.assertEqual(notices[1][2], ("", _reason(600) + "。ほかに 1 件", "download"))
+
+
+class DefaultNoticeIntervalTest(unittest.TestCase):
+    """クラスの既定値を読むだけなので、サーバーは起こさない"""
+
+    def test_default_interval_is_at_least_one_second(self):
+        # 既定の間隔が 0 に戻ると、1 件ごとの知らせ（GUI が止まる形）に戻る
+        self.assertGreaterEqual(TFTPServer.OVERSIZE_NOTICE_INTERVAL, 1.0)
 
 
 class PanelShowsTheRefusalTest(unittest.TestCase):
