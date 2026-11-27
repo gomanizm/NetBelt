@@ -248,14 +248,27 @@ class RequestsWithinTheLimitTest(_ServerCase):
 
     def test_other_opcodes_and_short_datagrams_are_left_as_before(self):
         c = self._client()
-        for junk in (b"\x00", struct.pack("!HH", OP_ACK, 1) + b"x" * 600,
-                     struct.pack("!H", OP_DATA) + b"y" * 600):
+        junks = [b"\x00", struct.pack("!HH", OP_ACK, 1) + b"x" * 600,
+                 struct.pack("!H", OP_DATA) + b"y" * 600]
+        # RRQ / WRQ 以外のオペコード（0、ERROR、OACK、定義の無い値）の上限超えも、
+        # 受け口の上限の対象にしない（今までどおり黙って捨てる）
+        junks.append(struct.pack("!H", 0) + b"z" * (LIMIT - 1))
+        for op in (0, OP_ERROR, OP_OACK, 7, 8, 9, 0x0100, 0x0101, 0xFFFF):
+            junks.append(struct.pack("!H", op) + b"z" * 598)
+        for junk in junks:
             c.sendto(junk, ("127.0.0.1", self.port))
-        c2, data, peer = self._send(_request(OP_RRQ, "known.cfg"))
-        self.assertEqual(data, struct.pack("!HH", OP_DATA, 1) + KNOWN_BODY)
-        c2.sendto(struct.pack("!HH", OP_ACK, 1), peer)
+        # 同じソケットから送るので、上のどれかに返事をしていれば、それが先に届く
+        c.sendto(_request(OP_RRQ, "known.cfg"), ("127.0.0.1", self.port))
+        data, peer = c.recvfrom(65536)
+        self.assertEqual(data, struct.pack("!HH", OP_DATA, 1) + KNOWN_BODY,
+                         "RRQ / WRQ 以外のデータグラムに返事をしました: %r" % data[:16])
+        self.assertNotEqual(peer[1], self.port)
+        c.sendto(struct.pack("!HH", OP_ACK, 1), peer)
+        self._wait_events("transfer_complete")
         self.assertEqual(self._events("protocol_error"), [])
         self.assertEqual(self.spawn.call_count, 1)
+        self.assertEqual([e[2][0] for e in self._events("transfer_started")],
+                         ["known.cfg"])
 
 
 class ListenerKeepsServingTest(_ServerCase):
