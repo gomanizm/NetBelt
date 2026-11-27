@@ -235,7 +235,13 @@ class PanelsCapTest(_QtCase):
         self._assert_capped("TFTP", panel, "M", 60000)
 
     def test_tftp_rrq_from_the_network_is_capped_in_the_panel(self):
-        """127.0.0.1 の実ソケット → 実物のサーバー → パネルの経路"""
+        """127.0.0.1 の実ソケット → 実物のサーバー → パネルの経路
+
+        受け口は 512 オクテットを超える要求を断るので、要求はちょうど
+        512 オクテットにする。名前は改行を並べたもの（畳むと 1 文字が
+        2 文字の表記に広がり、前置きと合わせて 1,024 文字を超える）
+        """
+        from ui import plain_log
         from ui.tftp_server_panel import TFTPServerPanel
         panel = TFTPServerPanel(config_manager=self._cfg())
         self.addCleanup(panel.close)
@@ -247,21 +253,31 @@ class PanelsCapTest(_QtCase):
         client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         client.settimeout(3)
         self.addCleanup(client.close)
-        name = "R" * 60000
-        client.sendto(struct.pack("!H", 1) + name.encode() + b"\0"
-                      + b"octet\0", ("127.0.0.1", port))
+        name = NEWLINE * 503
+        pkt = struct.pack("!H", 1) + name.encode() + b"\0" + b"octet\0"
+        self.assertEqual(len(pkt), 512)
+        client.sendto(pkt, ("127.0.0.1", port))
         try:
             client.recvfrom(4096)
         except OSError:
             pass
 
+        folded = plain_log.fold_to_one_line(name)
+        marker = folded[:8]
         deadline = time.time() + 5
-        while time.time() < deadline and "RRRR" not in \
+        while time.time() < deadline and marker not in \
                 panel.log_text.toPlainText():
             self.app.processEvents()
             time.sleep(0.02)
-        line = self._assert_capped("TFTP", panel, "R", 60000)
+        lines = panel.log_text.toPlainText().split(NEWLINE)
+        hits = [l for l in lines if marker in l]
+        self.assertEqual(len(hits), 1, "長い名前の行が見つかりません")
+        line = hits[0]
         self.assertIn("[127.0.0.1]", line, "実ソケットからの行ではありません")
+        prefix = line[:line.index(marker)]
+        self.assertGreater(len(prefix + folded), LIMIT)
+        self.assertEqual(line, _expected(prefix + folded),
+                         "1 行が上限 + 添え書きになっていません (%d 文字)" % len(line))
 
 
 if __name__ == "__main__":

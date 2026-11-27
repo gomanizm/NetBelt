@@ -65,6 +65,15 @@ def _declared_size(value):
 # WSAECONNRESET(10054) は ConnectionResetError として別に判定する
 _TRANSIENT_RECV_WINERRORS = frozenset([10040, 10052])
 
+# RRQ / WRQ のデータグラム全体の長さの上限（オクテット）。RFC 2347 は要求の
+# 大きさを 512 オクテットまでと定めており、規格どおりの機器はこれを超えて送らない。
+# 受け口（_serve）で断るのは、認証の無い相手が長い名前を送ると、その名前が
+# ログと転送履歴の表へそのまま入り、GUI を止められるため（「A…A/../x.bin」は
+# _safe_join の realpath で「..」に打ち消され、転送も成立する）。
+# 超えたデータグラムも recvfrom では 65535 で受け取ってから断る（受け取りを
+# 小さくすると、Windows では受信そのものが WSAEMSGSIZE になる）
+MAX_REQUEST_OCTETS = 512
+
 # 転送用ソケットの受信バッファ。blksize に合わせて小さく取ると、Windows では
 # それより大きいデータグラムで recvfrom 自体が WSAEMSGSIZE を上げ、送信元（TID）を
 # 照合する前に転送が中断する。UDP の最大まで受けてから照合・長さの判定をする
@@ -344,6 +353,14 @@ class TFTPServer:
             if len(pkt) < 2:
                 continue
             op = struct.unpack("!H", pkt[:2])[0]
+            if op in (OP_RRQ, OP_WRQ) and len(pkt) > MAX_REQUEST_OCTETS:
+                # 転送のスレッドは起こさない。知らせにも返事にも相手の名前を載せない
+                self.on_event("protocol_error", addr[0], (
+                    "", "長すぎる要求を断りました（%d オクテット。上限は %d）"
+                    % (len(pkt), MAX_REQUEST_OCTETS),
+                    "upload" if op == OP_WRQ else "download"))
+                self._refuse(addr, "Request too long")
+                continue
             # RRQ/WRQ ごとにスレッドを起こす。重複要求（機器の再送。送信元ポートが毎回
             # 変わる個体もある）の敗者スレッドは、確立できなければ各ハンドラ内で黙って撤退する。
             if op == OP_WRQ:
