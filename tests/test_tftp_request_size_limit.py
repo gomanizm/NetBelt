@@ -13,7 +13,8 @@ WRQ は、_safe_join の realpath が長い 1 要素を「..」で打ち消す�
 待ち受けは、RRQ / WRQ のデータグラム全体が 512 オクテットを超えるときは
 転送のスレッドを起こさず、待ち受けのソケットから短い固定の ERROR を返し、
 名前を空にした protocol_error（理由は受け取ったオクテット数と上限だけ）で
-知らせる。512 オクテットちょうどまでは今までどおり扱う。
+知らせる。512 オクテットちょうどまでは今までどおり扱う。知らせは間隔
+（OVERSIZE_NOTICE_INTERVAL）ごとに 1 件へまとめ、ほかに断った件数を添える。
 
 ここでは時間を測らない。通信は 127.0.0.1 だけで、ポートは 0 番で取る。
 """
@@ -144,8 +145,9 @@ class _ServerCase(unittest.TestCase):
 
 class OversizedRequestIsRefusedTest(_ServerCase):
     def test_513_octet_rrq_and_wrq_are_refused_without_a_transfer(self):
-        for op, suffix, direction in ((OP_RRQ, "/../known.cfg", "download"),
-                                      (OP_WRQ, "/../made.bin", "upload")):
+        for index, (op, suffix, direction) in enumerate(
+                ((OP_RRQ, "/../known.cfg", "download"),
+                 (OP_WRQ, "/../made.bin", "upload"))):
             with self.subTest(op=op):
                 name, pkt = _padded(op, LIMIT + 1, suffix)
                 c, data, peer = self._send(pkt)
@@ -155,7 +157,9 @@ class OversizedRequestIsRefusedTest(_ServerCase):
                                  "転送のスレッドを起こしました")
                 with self.srv._workers_lock:
                     self.assertEqual(self.srv._workers, [])
-                notices = self._wait_events("protocol_error")
+                # 続けて断った分の知らせは、間隔（既定 1 秒）が過ぎてから出る
+                notices = self._wait_events("protocol_error", index + 1)
+                self.assertEqual(len(notices), index + 1)
                 self.assertEqual(notices[-1], ("protocol_error", "127.0.0.1",
                                                ("", _reason(LIMIT + 1), direction)))
         self.assertEqual(self._events("transfer_started"), [])
@@ -274,6 +278,52 @@ class ListenerKeepsServingTest(_ServerCase):
                          "上限を超える要求のあとで、ふつうの要求が断られました: %r"
                          % data)
         self.assertNotEqual(peer[1], self.port)
+
+
+class RefusalNoticesAreThrottledTest(_ServerCase):
+    """上限を超える要求を続けて多数送られても、知らせの件数は抑えられること。
+
+    断りは転送のスレッドを通らないので、1 件ごとに知らせると受信の速さのまま
+    GUI へ届き、処理が追いつかずに止まる（実測: 毎秒 2,000 個以上で 0.1〜0.24 秒
+    ずつ止まり続けた）。返事（ERROR）は 1 件ごとに返し、知らせは間隔ごとに
+    1 件へまとめて件数を添える。時間は測らず、間隔を大きくして件数で確かめる。
+    """
+
+    COUNT = 40
+
+    def _others(self, reason):
+        marker = "。ほかに "
+        if marker not in reason:
+            return 0
+        return int(reason.split(marker, 1)[1].rstrip(" 件"))
+
+    def test_burst_gets_one_error_each_but_few_notices_with_the_count(self):
+        self.srv.OVERSIZE_NOTICE_INTERVAL = 3600.0
+        c = self._client()
+        for i in range(self.COUNT):
+            c.sendto(_padded(OP_WRQ, LIMIT + 1, "/../burst-%02d.bin" % i)[1],
+                     ("127.0.0.1", self.port))
+        for _ in range(self.COUNT):
+            data, peer = c.recvfrom(65536)
+            self.assertEqual(data[:4], struct.pack("!HH", OP_ERROR, 0))
+            self.assertEqual(peer[1], self.port)
+        first = self._wait_events("protocol_error")
+        time.sleep(0.3)
+        self.assertEqual(len(self._events("protocol_error")), 1,
+                         "間隔の内に、断った要求ごとに知らせを出しました")
+        self.assertEqual(first[0], ("protocol_error", "127.0.0.1",
+                                    ("", _reason(LIMIT + 1), "upload")))
+
+        # 間隔が過ぎれば、続く要求が無くても（受信の時間切れの後に）数えた分を出す
+        self.srv.OVERSIZE_NOTICE_INTERVAL = 0.0
+        notices = self._wait_events("protocol_error", 2)
+        self.assertEqual(len(notices), 2, "数えた分の知らせが出ていません")
+        self.assertEqual(notices[1][2],
+                         ("", _reason(LIMIT + 1) + "。ほかに %d 件" % (self.COUNT - 2),
+                          "upload"))
+        total = sum(1 + self._others(n[2][1]) for n in notices)
+        self.assertEqual(total, self.COUNT)
+        self.assertEqual(self.spawn.call_count, 0)
 
 
 class PanelShowsTheRefusalTest(unittest.TestCase):

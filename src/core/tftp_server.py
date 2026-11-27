@@ -317,13 +317,34 @@ class TFTPServer:
 
     # 待受が読み捨てた一過性の受信エラーを、件数のまとめとして書く間隔（秒）
     RECV_ERROR_LOG_INTERVAL = 60.0
+    # 長すぎる要求を断った知らせ（protocol_error）を出す最短の間隔（秒）
+    OVERSIZE_NOTICE_INTERVAL = 1.0
 
     def _serve(self):
         # 読み捨てるたびに 1 行書くと、凍結 exe ではログファイルが際限なく伸びる。
         # 最初の 1 件だけそのまま書き、以後は数えて間隔ごとにまとめて書く
         ignored = 0
         logged_at = None
+        # 長すぎる要求の断りは転送のスレッドを通らず受信の速さのまま出るので、
+        # 1 件ごとに知らせると GUI の処理が追いつかずに止まる。返事（ERROR）は
+        # 1 件ごとに返し、知らせは間隔ごとに 1 件へまとめる。まとめた知らせは
+        # 最後に断った要求の送信元と大きさを載せ、ほかの件数（送信元を問わない）を添える
+        oversize_count = 0
+        oversize_last = None
+        oversize_noticed_at = None
         while self._running:
+            if oversize_count:
+                now = time.monotonic()
+                if (oversize_noticed_at is None or now - oversize_noticed_at
+                        >= self.OVERSIZE_NOTICE_INTERVAL):
+                    ip, octets, direction = oversize_last
+                    reason = ("長すぎる要求を断りました（%d オクテット。上限は %d）"
+                              % (octets, MAX_REQUEST_OCTETS))
+                    if oversize_count > 1:
+                        reason += "。ほかに %d 件" % (oversize_count - 1)
+                    self.on_event("protocol_error", ip, ("", reason, direction))
+                    oversize_count = 0
+                    oversize_noticed_at = now
             try:
                 pkt, addr = self._sock.recvfrom(65535)
             except socket.timeout:
@@ -354,11 +375,11 @@ class TFTPServer:
                 continue
             op = struct.unpack("!H", pkt[:2])[0]
             if op in (OP_RRQ, OP_WRQ) and len(pkt) > MAX_REQUEST_OCTETS:
-                # 転送のスレッドは起こさない。知らせにも返事にも相手の名前を載せない
-                self.on_event("protocol_error", addr[0], (
-                    "", "長すぎる要求を断りました（%d オクテット。上限は %d）"
-                    % (len(pkt), MAX_REQUEST_OCTETS),
-                    "upload" if op == OP_WRQ else "download"))
+                # 転送のスレッドは起こさない。知らせにも返事にも相手の名前を載せない。
+                # 知らせはループの頭で出す（時間切れの後にも、数えた分を出す）
+                oversize_count += 1
+                oversize_last = (addr[0], len(pkt),
+                                 "upload" if op == OP_WRQ else "download")
                 self._refuse(addr, "Request too long")
                 continue
             # RRQ/WRQ ごとにスレッドを起こす。重複要求（機器の再送。送信元ポートが毎回
