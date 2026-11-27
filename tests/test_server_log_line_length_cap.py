@@ -12,7 +12,7 @@ QTextEdit で、切れ目の無い長い行の組版は長さの二乗で重く�
 どう直したか: 3 パネルが共有する ui/plain_log.append_line() で、1 行へ畳んだ
 後の行が 1,024 文字を超えるときは先頭の 1,024 文字だけを残し、
 「…（以下 N 文字を省略）」（N は省いた文字数、3 桁区切り）を添える。切った
-分は画面にもエクスポートにも残らない。1,024 文字以下の行は変えない。
+分はログ欄にもエクスポートにも残らない。1,024 文字以下の行は変えない。
 
 ここでは時間を測らない（遅い CI で揺れるため）。止まりが消えたことは探りの
 実測で確かめる。テストは行の中身と行の数だけを見る。
@@ -86,6 +86,22 @@ class AppendLineCapTest(_QtCase):
         lines = self._lines(edit)
         self.assertEqual(lines[0], exact, "1,024 文字ちょうどの行が変わりました")
         self.assertEqual(lines[1], "C" * LIMIT + "…（以下 1 文字を省略）")
+
+    def test_limit_counts_characters_not_bytes_or_utf16_units(self):
+        # 数える単位はコードポイント。UTF-8 のバイト数で数えると上限以下の
+        # 日本語の行が切られ、UTF-16 の単位で数えると BMP の外の文字が
+        # 上限以下でも切られる（切り口がサロゲートの片割れになりうる）
+        from ui import plain_log
+        for name, char in (("hiragana", chr(0x3042)), ("emoji", chr(0x1F600))):
+            with self.subTest(char=name):
+                edit = self._edit()
+                plain_log.append_line(edit, "first")
+                plain_log.append_line(edit, char * LIMIT)
+                plain_log.append_line(edit, char * (LIMIT + 1))
+                lines = self._lines(edit)
+                self.assertEqual(lines[1], char * LIMIT)
+                self.assertEqual(lines[2], char * LIMIT + "…（以下 1 文字を省略）")
+                edit.toPlainText().encode("utf-8")
 
     def test_lines_within_the_limit_are_untouched(self):
         from ui import plain_log
