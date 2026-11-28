@@ -92,10 +92,6 @@ class ReleaseNotesStepTest(unittest.TestCase):
         self.script = self.script.replace(VERSION_EXPR, VERSION)
         self.ws = tempfile.mkdtemp(prefix="netbelt_notesstep_")
         self.addCleanup(shutil.rmtree, self.ws, True)
-        os.makedirs(os.path.join(self.ws, ".github"))
-        shutil.copyfile(
-            os.path.join(REPO_ROOT, ".github", "release-body.md"),
-            os.path.join(self.ws, ".github", "release-body.md"))
 
     def _changelog(self, *lines):
         with io.open(os.path.join(self.ws, "CHANGELOG.md"), "w",

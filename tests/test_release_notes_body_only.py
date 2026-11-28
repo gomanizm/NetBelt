@@ -5,7 +5,7 @@
 導入の手順やライセンスの案内（.github/release-body.md）を続けていた。通知が
 長くなり、何が変わったのかが埋もれていたので、本文は見出しとその版の節だけに
 した（導入の手順は README.md、ライセンスと対応するソースコードの案内は
-LICENSING.md にある）。
+LICENSING.md にある）。案内文のファイルは、その後リポジトリから消した。
 
 ここでは「Build release notes」の run ブロックを yml から抜き出し、作業場所の
 PowerShell に実行させる（抜き出し方と実行の形は test_release_notes_step と
