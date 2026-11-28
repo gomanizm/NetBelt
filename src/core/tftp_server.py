@@ -1,11 +1,13 @@
 """TFTP サーバー（RFC1350 + RFC2347/2348 オプション）。QObject 非依存の TFTPServer と、
 UI 通知用の TFTPServerManager(QObject) の2層構成。"""
+import errno
 import os
 import socket
 import struct
 import threading
 import time
 from PyQt6.QtCore import QObject, pyqtSignal
+from .safe_names import check_relative_path
 from .sockets import set_exclusive_bind
 
 OP_RRQ, OP_WRQ, OP_DATA, OP_ACK, OP_ERROR, OP_OACK = 1, 2, 3, 4, 5, 6
@@ -28,9 +30,15 @@ def _safe_join(root, filename):
     ジャンクションを解決しないため。root 配下にリンクを1つ置かれるだけで
     その先の任意の場所へ到達できてしまう（Windows のジャンクションは
     一般ユーザーでも作成できる）。
+
+    realpath の前に、予約デバイス名・代替データストリーム・末尾のドットや空白の
+    ように Windows で別の実体に化ける名前を断る（core.safe_names を参照）。
+    realpath はそれらをルート配下のパスとして通してしまう。
     """
+    relative = filename.lstrip("/\\")
+    check_relative_path(relative)
     root_abs = os.path.realpath(root)
-    target = os.path.realpath(os.path.join(root_abs, filename.lstrip("/\\")))
+    target = os.path.realpath(os.path.join(root_abs, relative))
     if os.path.commonpath([root_abs, target]) != root_abs:
         raise ValueError("path traversal blocked")
     return target
@@ -53,8 +61,52 @@ def _declared_size(value):
     return size if 0 <= size < _MAX_DECLARED_SIZE else 0
 
 
+# 受信で出ても読み捨ててよい Winsock のエラー（WSAEMSGSIZE / WSAENETRESET）。
+# WSAECONNRESET(10054) は ConnectionResetError として別に判定する
+_TRANSIENT_RECV_WINERRORS = frozenset([10040, 10052])
+
+# RRQ / WRQ のデータグラム全体の長さの上限（オクテット）。RFC 2347 は要求の
+# 大きさを 512 オクテットまでと定めており、規格どおりの機器はこれを超えて送らない。
+# 受け口（_serve）で断るのは、認証の無い相手が長い名前を送ると、その名前が
+# 転送履歴の表へそのまま入り（ログの 1 行は ui/plain_log が 1,024 文字で切る）、
+# GUI を止められるため（「A…A/../x.bin」は
+# _safe_join の realpath で「..」に打ち消され、転送も成立する）。
+# 超えたデータグラムも recvfrom では 65535 で受け取ってから断る（受け取りを
+# 小さくすると、Windows では受信そのものが WSAEMSGSIZE になる）
+MAX_REQUEST_OCTETS = 512
+
+# 転送用ソケットの受信バッファ。blksize に合わせて小さく取ると、Windows では
+# それより大きいデータグラムで recvfrom 自体が WSAEMSGSIZE を上げ、送信元（TID）を
+# 照合する前に転送が中断する。UDP の最大まで受けてから照合・長さの判定をする
+_RECV_BUFSIZE = 65536
+
+
+def _is_transient_recv_error(e):
+    """UDP の recvfrom が上げた例外が、読み捨てて受信を続けてよいものか。
+
+    Windows の UDP は、送った相手のポートが閉じていると ICMP Port Unreachable を
+    受けて次の recvfrom が WinError 10054 になる。接続の無い UDP では、どの相手への
+    送信が原因かも分からないので、受信できなかっただけとして扱う
+    """
+    return (isinstance(e, ConnectionResetError)
+            or getattr(e, "winerror", None) in _TRANSIENT_RECV_WINERRORS)
+
+
 def _err(sock, addr, code, msg):
     sock.sendto(struct.pack("!HH", OP_ERROR, code) + msg.encode() + b"\x00", addr)
+
+
+def _peer_reason(e):
+    """転送の失敗を相手へ返すときの理由。この PC のパスを載せない。
+
+    str(e) は open() のパス（ルート配下の絶対パス）を含むので、認証の無い相手へ
+    そのまま返すとルートの場所やユーザー名が分かる。C の errno を持つものは
+    その説明（Permission denied など）だけ、それ以外は固定の文にする
+    """
+    if (isinstance(e, OSError) and getattr(e, "winerror", None) is None
+            and e.errno in errno.errorcode):
+        return os.strerror(e.errno)
+    return "Transfer failed"
 
 
 class _ServerStopped(Exception):
@@ -264,17 +316,73 @@ class TFTPServer:
         self._unfinished = [w for w in self._unfinished if w.is_alive()]
         return list(self._unfinished)
 
+    # 待受が読み捨てた一過性の受信エラーを、件数のまとめとして書く間隔（秒）
+    RECV_ERROR_LOG_INTERVAL = 60.0
+    # 長すぎる要求を断った知らせ（protocol_error）を出す最短の間隔（秒）
+    OVERSIZE_NOTICE_INTERVAL = 1.0
+
     def _serve(self):
+        # 読み捨てるたびに 1 行書くと、凍結 exe ではログファイルが際限なく伸びる。
+        # 最初の 1 件だけそのまま書き、以後は数えて間隔ごとにまとめて書く
+        ignored = 0
+        logged_at = None
+        # 長すぎる要求の断りは転送のスレッドを通らず受信の速さのまま出るので、
+        # 1 件ごとに知らせると GUI の処理が追いつかずに止まる。返事（ERROR）は
+        # 1 件ごとに返し、知らせは間隔ごとに 1 件へまとめる。まとめた知らせは
+        # 最後に断った要求の送信元と大きさを載せ、ほかの件数（送信元を問わない）を添える
+        oversize_count = 0
+        oversize_last = None
+        oversize_noticed_at = None
         while self._running:
+            if oversize_count:
+                now = time.monotonic()
+                if (oversize_noticed_at is None or now - oversize_noticed_at
+                        >= self.OVERSIZE_NOTICE_INTERVAL):
+                    ip, octets, direction = oversize_last
+                    reason = ("長すぎる要求を断りました（%d オクテット。上限は %d）"
+                              % (octets, MAX_REQUEST_OCTETS))
+                    if oversize_count > 1:
+                        reason += "。ほかに %d 件" % (oversize_count - 1)
+                    self.on_event("protocol_error", ip, ("", reason, direction))
+                    oversize_count = 0
+                    oversize_noticed_at = now
             try:
                 pkt, addr = self._sock.recvfrom(65535)
             except socket.timeout:
                 continue
-            except Exception:
+            except Exception as e:
+                if not self._running:
+                    break                   # 停止の途中
+                if isinstance(e, OSError) and _is_transient_recv_error(e):
+                    # 断りの返事（_refuse）が閉じたポートへ向かった等。ここで
+                    # 抜けると待受だけが終わり、is_running は True のまま残る
+                    now = time.monotonic()
+                    if logged_at is None:
+                        print("[TFTP] listener: ignoring receive error: %s" % e)
+                        logged_at = now
+                    else:
+                        ignored += 1
+                        if now - logged_at >= self.RECV_ERROR_LOG_INTERVAL:
+                            print("[TFTP] listener: ignored %d more receive errors"
+                                  " (last: %s)" % (ignored, e))
+                            ignored = 0
+                            logged_at = now
+                    continue
+                # 回復できない。起動中のままに見せず、マネージャーへ知らせる
+                self._running = False
+                self.on_event("listener_failed", "", str(e))
                 break
             if len(pkt) < 2:
                 continue
             op = struct.unpack("!H", pkt[:2])[0]
+            if op in (OP_RRQ, OP_WRQ) and len(pkt) > MAX_REQUEST_OCTETS:
+                # 転送のスレッドは起こさない。知らせにも返事にも相手の名前を載せない。
+                # 知らせはループの頭で出す（時間切れの後にも、数えた分を出す）
+                oversize_count += 1
+                oversize_last = (addr[0], len(pkt),
+                                 "upload" if op == OP_WRQ else "download")
+                self._refuse(addr, "Request too long")
+                continue
             # RRQ/WRQ ごとにスレッドを起こす。重複要求（機器の再送。送信元ポートが毎回
             # 変わる個体もある）の敗者スレッドは、確立できなければ各ハンドラ内で黙って撤退する。
             if op == OP_WRQ:
@@ -368,6 +476,7 @@ class TFTPServer:
     def _handle_wrq(self, pkt, addr):
         filename, mode, opts = self._parse_request(pkt)
         xs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        set_exclusive_bind(xs)
         xs.bind(("0.0.0.0", 0))
         xs.settimeout(self._timeout)
         try:
@@ -394,6 +503,7 @@ class TFTPServer:
         first_ack = _oack(neg) if neg else struct.pack("!HH", OP_ACK, 0)
         xs.sendto(first_ack, addr)
         deadline = time.monotonic() + timeout
+        give_up_at = time.monotonic() + self.ESTABLISH_WAIT_MAX_SECONDS
         expected = 1
         received = 0
         last_ack = first_ack
@@ -413,26 +523,44 @@ class TFTPServer:
                         self.on_event("interrupted", addr[0],
                                       (filename, "upload"))
                     return
+                # 確立までの待ちの上限は毎回見る。timeout の分岐だけで見ると、
+                # 1 秒より短い間隔で何か届き続ける限り上限が効かない
+                if not established and time.monotonic() >= give_up_at:
+                    return  # 孤児として黙って撤退
                 try:
-                    data, a = xs.recvfrom(blksize + 4)
+                    data, a = xs.recvfrom(_RECV_BUFSIZE)
                     # RFC1350: 確立後は相手の TID(IP:port) が一致するものだけ受理する。
                     # 照合しないと、同一セグメントの任意ホストが期待ブロック番号の
                     # DATA を1発撃つだけで進行中の転送へ任意データを混入させられる。
+                    # 下の 2 つは進展なし。締切と再送の数え上げは timeout と同じに
+                    # 見る（素の continue では、1 秒より短い間隔で届き続ける限り
+                    # 確立後の転送がタイムアウトしない）
                     if a != addr:
-                        _err(xs, a, 5, "Unknown transfer ID")
-                        continue
+                        # 第三者へ送れなくても（経路が無いなど）、相手との転送は切らない
+                        try:
+                            _err(xs, a, 5, "Unknown transfer ID")
+                        except OSError:
+                            pass
+                        raise socket.timeout()
                     # 長さを見ずに unpack すると、空データグラム1発で struct.error に
                     # なり、進行中の転送が中断してしまう
                     if len(data) < 4:
-                        continue
-                except socket.timeout:
-                    if time.monotonic() < deadline:
+                        raise socket.timeout()
+                except OSError as e:
+                    # 閉じたポートへ送った後の 10054 なども、何も受けなかったのと
+                    # 同じに扱う（要求して去った重複要求の敗者を失敗と誤報しない。
+                    # 照合で ERROR を返した第三者のポートが閉じていても切らない）
+                    if not isinstance(e, socket.timeout) and not _is_transient_recv_error(e):
+                        raise
+                    # 停止要求があれば、締切を過ぎていても先頭の停止の扱いへ戻す
+                    # （最後の試行で回数を使い切り、タイムアウトと通知しないように）
+                    if time.monotonic() < deadline or self._stopping:
                         continue  # 合意した timeout まではまだ待つ（停止確認のため小刻みに戻る）
                     retries += 1
                     if retries > self._retries:
                         if not established:
                             return  # DATA が一度も来ない = 孤児。started/error とも出さず撤退
-                        raise
+                        raise socket.timeout()
                     xs.sendto(last_ack, addr)  # 最後の ACK を再送
                     deadline = time.monotonic() + timeout
                     continue
@@ -452,6 +580,8 @@ class TFTPServer:
                     continue
                 block = struct.unpack("!H", data[2:4])[0]
                 chunk = data[4:]
+                if len(chunk) > blksize:
+                    continue  # 合意した blksize を超える DATA は受理しない（読み捨てる）
                 if block == expected:
                     if not established:
                         # 予約は確立時（最初の DATA を受けたとき）に取る。
@@ -520,7 +650,7 @@ class TFTPServer:
                           (filename, "アップロードがタイムアウト", "upload"))
         except (OSError, struct.error) as e:
             try:
-                _err(xs, addr, 0, str(e))   # 可能ならクライアントへ ERROR 応答（未定義エラーコード0）
+                _err(xs, addr, 0, _peer_reason(e))   # 可能ならクライアントへ ERROR 応答（未定義エラーコード0）
             except Exception:
                 pass                         # xs 自体が原因のエラーなら送信も失敗しうる。二次例外は無視
             self.on_event("protocol_error", addr[0],
@@ -567,6 +697,13 @@ class TFTPServer:
         timeout = float(neg.get("timeout", self._timeout))
         xs.settimeout(min(1.0, timeout))
         return timeout
+
+    # 確立まで（WRQ は最初の DATA、RRQ は OACK への ACK か、オプションが無ければ
+    # 最初の DATA への ACK）待つ長さの上限（秒）。
+    # 相手が申告する timeout（最大 255 秒）のまま (再送回数 + 1) 回待つと、
+    # 要求だけ送って去った相手が 1 本で約 25 分ワーカー枠を握る。既定の待ち
+    # （timeout 2 秒 x 6 回 = 12 秒）は変えない。確立後は申告どおり待つ
+    ESTABLISH_WAIT_MAX_SECONDS = 30.0
 
     # 最終 ACK の後に待つ長さの下限と、長い timeout を受諾したときの上限（秒）
     DALLY_MIN_SECONDS = 6.0
@@ -617,26 +754,35 @@ class TFTPServer:
                 break
             xs.settimeout(min(0.2, remaining))
             try:
-                data, a = xs.recvfrom(blksize + 4)
+                data, a = xs.recvfrom(_RECV_BUFSIZE)
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as e:
+                # 10054 などは何も受けなかったのと同じ。待ちを続ける（保存は
+                # 済んでいるので、ここで抜けても失うのは再 ACK の機会だけ）
+                if _is_transient_recv_error(e):
+                    continue
                 break
             if a != addr or len(data) < 4:
                 continue
             op, block = struct.unpack("!HH", data[:4])
-            if op == OP_DATA and block == final_block:
+            if op == OP_DATA and block == final_block \
+                    and len(data) <= blksize + 4:
                 xs.sendto(last_ack, addr)
                 reacks += 1
                 if reacks <= self._retries:
                     # この再 ACK も落ちたときの次の再送に備える
                     deadline = time.monotonic() + window
 
-    def _send_and_wait_ack(self, xs, packet, addr, expect_block, timeout=None):
+    def _send_and_wait_ack(self, xs, packet, addr, expect_block, timeout=None,
+                           give_up_at=None):
         """packet を送り、block=expect_block の ACK を待つ。来なければ最大 _retries 回まで再送。
         古い/重複 ACK は無視。全再送失敗で socket.timeout を送出（呼び出し側が中断処理）。
         相手の TID からの ERROR は _PeerAborted を送出する。
-        timeout は 1 回の待ち秒数（省略時は既定の _timeout）。"""
+        停止要求があれば（試行の前に気づいたときも、最後の試行の最中に停止された
+        ときも）socket.timeout ではなく _ServerStopped を送出する。
+        timeout は 1 回の待ち秒数（省略時は既定の _timeout）。
+        give_up_at（time.monotonic() の時刻）を渡すと、再送が残っていてもそこで諦める。"""
         if timeout is None:
             timeout = self._timeout
         for attempt in range(self._retries + 1):
@@ -644,21 +790,40 @@ class TFTPServer:
             # 気づかず、止めたあとも DATA を送り続けることになる。
             if self._stopping:
                 raise _ServerStopped()
+            if give_up_at is not None and time.monotonic() >= give_up_at:
+                break
             xs.sendto(packet, addr)
             deadline = time.monotonic() + timeout
+            if give_up_at is not None:
+                deadline = min(deadline, give_up_at)
             deadline_tries = 0
             while True:
                 try:
-                    ack, src = xs.recvfrom(516)
+                    ack, src = xs.recvfrom(_RECV_BUFSIZE)
                 except socket.timeout:
                     if time.monotonic() < deadline and not self._stopping:
                         continue  # 合意した timeout まではまだ待つ
                     break  # この試行はタイムアウト。外側 for で再送
+                except OSError as e:
+                    # 閉じたポートへ送った後の 10054 など（WRQ 側と同じ扱い）。
+                    # 何も受けなかったのと同じなので、締切と停止要求は timeout の
+                    # 分岐と同じに見る。素の continue では、1 秒より短い間隔で
+                    # 届き続ける限り、締切・確立前の上限・停止のどれも効かない
+                    if not _is_transient_recv_error(e):
+                        raise
+                    if time.monotonic() < deadline and not self._stopping:
+                        continue
+                    break
                 # RFC1350: 相手の TID と一致しない ACK は受理せず、送信元へ通知する
                 if src != addr:
-                    _err(xs, src, 5, "Unknown transfer ID")
+                    # 第三者へ送れなくても（経路が無いなど）、相手との転送は切らない
+                    try:
+                        _err(xs, src, 5, "Unknown transfer ID")
+                    except OSError:
+                        pass
                     deadline_tries += 1
-                    if deadline_tries > 8:
+                    # 届き続ける限り timeout の分岐へ来ないので、締切と停止もここで見る
+                    if deadline_tries > 8 or time.monotonic() >= deadline or self._stopping:
                         break
                     continue
                 if len(ack) >= 4 and struct.unpack("!H", ack[:2])[0] == OP_ERROR:
@@ -671,13 +836,17 @@ class TFTPServer:
                         and struct.unpack("!H", ack[2:4])[0] == expect_block:
                     return  # 期待 ACK 受領
                 deadline_tries += 1
-                if deadline_tries > 8:
-                    break  # 無関係パケットが続くとき暴走を防ぐ
+                if deadline_tries > 8 or time.monotonic() >= deadline or self._stopping:
+                    break  # 無関係パケットが続くとき暴走を防ぐ（締切と停止も見る）
+        # 最後の試行の最中に停止されたときも、ほかの試行のときと同じ停止として返す
+        if self._stopping:
+            raise _ServerStopped()
         raise socket.timeout()
 
     def _handle_rrq(self, pkt, addr):
         filename, mode, opts = self._parse_request(pkt)
         xs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        set_exclusive_bind(xs)
         xs.bind(("0.0.0.0", 0))
         xs.settimeout(self._timeout)
         try:
@@ -712,7 +881,10 @@ class TFTPServer:
             with open(target, "rb") as f:
                 if neg:
                     try:
-                        self._send_and_wait_ack(xs, _oack(neg), addr, 0, timeout)  # OACKにACK(0)。再送付き
+                        # OACKにACK(0)。再送付き。確立前なので待ちに上限を設ける
+                        self._send_and_wait_ack(
+                            xs, _oack(neg), addr, 0, timeout,
+                            time.monotonic() + self.ESTABLISH_WAIT_MAX_SECONDS)
                     except socket.timeout:
                         return  # 未確立: 重複RRQの孤児。started/error とも出さない
                     except (_ServerStopped, _PeerAborted):
@@ -720,6 +892,9 @@ class TFTPServer:
                     established = True
                     self.on_event("transfer_started", addr[0], (filename, total, "download"))
                 block = 1
+                # オプション無しの RRQ は最初の DATA への ACK で確立する。
+                # 確立までの待ちには OACK の経路と同じ上限を掛ける
+                establish_give_up = time.monotonic() + self.ESTABLISH_WAIT_MAX_SECONDS
                 pending = b""
                 while True:
                     if self._stopping:
@@ -737,7 +912,8 @@ class TFTPServer:
                     else:
                         chunk = f.read(blksize)
                     try:
-                        self._send_and_wait_ack(xs, struct.pack("!HH", OP_DATA, block) + chunk, addr, block, timeout)
+                        self._send_and_wait_ack(xs, struct.pack("!HH", OP_DATA, block) + chunk, addr, block, timeout,
+                                                None if established else establish_give_up)
                     except socket.timeout:
                         if not established:
                             return  # block1 の ACK すら来ない = 孤児。黙って撤退
@@ -768,7 +944,7 @@ class TFTPServer:
             self.on_event("protocol_error", addr[0],
                           (filename, "ダウンロードがタイムアウト", "download"))
         except (OSError, struct.error) as e:
-            try: _err(xs, addr, 0, str(e))
+            try: _err(xs, addr, 0, _peer_reason(e))
             except Exception: pass
             self.on_event("protocol_error", addr[0],
                           (filename, "ダウンロード失敗: %s" % e, "download"))
@@ -799,9 +975,13 @@ class TFTPServerManager(QObject):
     transfer_interrupted = pyqtSignal(str, str, str)         # ip, filename, direction
     # 転送ごとのプロトコル事象。サーバ障害ではないのでモーダルにはしない
     protocol_event = pyqtSignal(str, str, str, str)          # ip, filename, reason, direction
+    # 待受スレッドが回復できない例外で終わった（理由）。待受スレッドから出し、
+    # GUI スレッドの _on_listener_failed で停止の扱いにする
+    _listener_failed = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._listener_failed.connect(self._on_listener_failed)
         self._srv = None
         # 停止しきれなかった旧サーバ。生き残りの転送が消えるまで捨てない
         self._stopped_srv = None
@@ -958,6 +1138,18 @@ class TFTPServerManager(QObject):
         self.is_running = False
         self.stopped.emit()
 
+    def _on_listener_failed(self, reason):
+        """待受が終わったサーバーを停止の扱いにして、理由を知らせる（GUI スレッド）。
+
+        届くまでに利用者が停止・再起動していたら何もしない（今のサーバーは無関係）
+        """
+        srv = self._srv
+        if srv is None or srv._running:
+            return
+        self.stop()
+        self.error_occurred.emit(
+            "TFTP の待ち受けが止まりました。もう一度起動してください: %s" % reason)
+
     def fix_firewall(self, port):
         """手動: Windows FW 受信許可を追加（管理者昇格/UAC）。3CDaemon 方式で通らない
         環境（過去のプロンプト拒否でブロック残り／FW通知が無効）の復旧用。押した時だけ昇格する。"""
@@ -1059,5 +1251,7 @@ class TFTPServerManager(QObject):
             if not suppress:
                 self._emit_protocol_event(ip, filename, reason, direction,
                                           force=closing)
+        elif kind == "listener_failed":
+            self._listener_failed.emit(payload)
         else:
             self._emit_activity(ip, payload)

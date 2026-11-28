@@ -129,12 +129,50 @@ class TelnetConnection(QObject):
                 return False
             self.port = port
 
-            # ソケット作成
-            self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.socket.settimeout(10)
-            
-            # 接続
-            self.socket.connect((self.host, self.port))
+            # ソケット作成と接続。AF_INET 固定だと名前解決も IPv4 に限られ、
+            # IPv6 の接続先が getaddrinfo の失敗として断られていた（SSH は
+            # 繋がる）。名前を自分で解決し、1.3.4 と同じく IPv4 の結果が
+            # あればそれだけを、無ければ IPv6 の結果を順に試す（OS の順の
+            # まま試すと localhost は ::1 が先になり、IPv4 だけで待つ相手へ
+            # 繋がるのが遅れ、時間切れもアドレスの数だけ伸びる）
+            infos = socket.getaddrinfo(self.host, self.port, 0,
+                                       socket.SOCK_STREAM)
+            infos = [i for i in infos if i[0] == socket.AF_INET] or infos
+            sock = None
+            last_error = None
+            for info in infos:
+                if self._disposed:
+                    # タブが閉じられた。次のアドレスへ新しく繋ぎに行かない
+                    last_error = None
+                    return False
+                addr = info[4]
+                host = addr[0]
+                if len(addr) > 3 and addr[3]:
+                    # IPv6 のスコープ（fe80::1%N の N）は文字列から外れて
+                    # 返るので付け直す
+                    host = "%s%%%d" % (host, addr[3])
+                try:
+                    sock = socket.create_connection((host, addr[1]),
+                                                    timeout=10)
+                    break
+                except OSError as e:
+                    last_error = e
+            # 失敗の例外を持ったままにすると、例外 → traceback → このフレーム
+            # → last_error の輪ができ、このオブジェクトが循環 GC まで残る
+            # （socket.create_connection も同じ理由で手放している）
+            if sock is None:
+                try:
+                    raise last_error
+                finally:
+                    last_error = None
+            last_error = None
+            if self._disposed:
+                # 名前解決や TCP 接続を待っている間にタブが閉じられた。
+                # 待っている間は self.socket が空で dispose() が閉じる相手が
+                # 無かったので、ここで閉じる
+                sock.close()
+                return False
+            self.socket = sock
             
             # タイムアウトを短く設定（ノンブロッキング読み取り用）
             self.socket.settimeout(0.1)
@@ -163,14 +201,24 @@ class TelnetConnection(QObject):
             return True
             
         except socket.timeout:
-            self.error_occurred.emit(f"接続タイムアウト: {self.host}:{self.port}")
+            self._report_connect_error(f"接続タイムアウト: {self.host}:{self.port}")
             return False
         except socket.error as e:
-            self.error_occurred.emit(f"接続エラー: {str(e)}")
+            self._report_connect_error(f"接続エラー: {str(e)}")
             return False
         except Exception as e:
-            self.error_occurred.emit(f"予期しないエラー: {str(e)}")
+            self._report_connect_error(f"予期しないエラー: {str(e)}")
             return False
+
+    def _report_connect_error(self, message: str):
+        """接続の失敗を知らせる（待ちの間に捨てられた接続なら黙って終わる）
+
+        接続待ち（最大 10 秒）の間にタブが閉じられると、このオブジェクトは
+        deleteLater で破棄されていることがあり、emit が RuntimeError になる。
+        捨てられた接続の失敗は、もう誰も受け取らない。
+        """
+        if not self._disposed:
+            self.error_occurred.emit(message)
     
     def dispose(self):
         """ソケットを閉じて資源を手放す（切断の通知は出さない）

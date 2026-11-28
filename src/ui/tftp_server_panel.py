@@ -197,8 +197,14 @@ class TFTPServerPanel(QWidget):
             root_directory = ""
         self.root_dir_edit.setText(root_directory if root_directory else "./tftp_root")
         _restore_port(self.port_spin, settings.get("port"))
-        self.allow_upload_check.setChecked(bool(settings.get("allow_upload", True)))
-        self.allow_download_check.setChecked(bool(settings.get("allow_download", True)))
+        # 許可の欄は真偽値と整数だけを受け付け、それ以外は許可しない側で読む。
+        # bool() だと手で書いた "false" / "no" も空でない文字列なので許可に化ける
+        allow_upload = settings.get("allow_upload", True)
+        allow_download = settings.get("allow_download", True)
+        self.allow_upload_check.setChecked(
+            bool(allow_upload) if isinstance(allow_upload, int) else False)
+        self.allow_download_check.setChecked(
+            bool(allow_download) if isinstance(allow_download, int) else False)
 
     def _on_browse_directory(self):
         """ディレクトリ参照ダイアログを表示"""
@@ -241,7 +247,15 @@ class TFTPServerPanel(QWidget):
         self._add_log(f"サーバー起動: ポート {self.port_spin.value()}, ルート {self.root_dir_edit.text()}")
 
     def _on_server_stopped(self):
-        """サーバー停止時の処理"""
+        """サーバー停止時の処理
+
+        停止ボタンを押さなくても届く（待受が止まったときのマネージャーの停止）。
+        ボタンと入力欄もここで停止中の形へ戻す
+        """
+        self.start_btn.setVisible(True)
+        self.stop_btn.setVisible(False)
+        for w in self._inputs:
+            w.setEnabled(True)
         self.status_label.setText("🔴 停止中")
         self.status_label.setStyleSheet("color: #f44336; font-weight: bold; font-size: 14px;")
         self._add_log("サーバー停止")

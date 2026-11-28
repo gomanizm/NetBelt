@@ -12,6 +12,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 import stat as stat_module
 from .sockets import set_exclusive_bind
 from .crypto import PasswordCrypto
+from .safe_names import check_relative_path
 from .ftp_server import UNDECRYPTABLE_PASSWORD_MESSAGE
 # 停止のあとも書き込みが生き残っている間に、次の起動を断る理由の文言。
 # 生き残りは保存先のファイルを握ったままなので、TFTP と同じ扱いにする
@@ -356,6 +357,18 @@ class _CountedHandle(SFTPHandle):
         super().__init__(flags)
         self._give_back = give_back
 
+    def read(self, offset, length):
+        """ファイルの終わりでは、空の bytes ではなく SFTP_EOF を返す。
+
+        READ の応答はどちらでも同じ EOF。paramiko の check-file 拡張
+        （SFTPServer._check_file）は、空の bytes を受けると読んだ数が進まず、
+        応答を返さないまま回り続ける（接続が切れても、停止しても終わらない）
+        """
+        data = super().read(offset, length)
+        if length > 0 and isinstance(data, bytes) and not data:
+            return paramiko.sftp.SFTP_EOF
+        return data
+
     def close(self):
         try:
             super().close()
@@ -391,6 +404,23 @@ class _WriteHandle(_CountedHandle):
             super().close()
         finally:
             self._open_writers.discard(self)
+
+
+def _resolve_real_path(path):
+    """os.path.realpath を呼ぶ。入力に無い \\\\?\\ が付いて返ったら最大 2 回やり直す。
+
+    realpath（ntpath）は、まだ無いパスを調べている間に途中のフォルダが別の接続に
+    作られると、失敗の理由が 1 回目と確かめの 2 回目で変わり、\\\\?\\ 付きのまま
+    返す。それをルートとの前方一致で比べると、ルート配下の正しいパスを断る。
+    やり直せばフォルダはもうあるので理由がそろい、realpath 自身の確かめを通って
+    接頭辞が外れる。外れなかったものは今までどおり閉じ込めの判定に任せる
+    """
+    real = os.path.realpath(path)
+    for _ in range(2):
+        if path.startswith("\\\\?\\") or not real.startswith("\\\\?\\"):
+            break
+        real = os.path.realpath(path)
+    return real
 
 
 class SFTPServerHandler(SFTPServerInterface):
@@ -494,10 +524,20 @@ class SFTPServerHandler(SFTPServerInterface):
         ジャンクションを解決しないため、root 配下にリンクを1つ置かれるだけで
         その先の任意の場所へ到達できてしまう（Windows のジャンクションは
         一般ユーザーでも作成できる）。
+
+        realpath の前に、Windows で別の実体に化ける名前（NUL などの予約
+        デバイス名・コロン・末尾のドットや空白）を断る（core.safe_names）。
+        realpath はそれらをルート配下のパスとして通し、open が後でデバイスや
+        別のファイルに解決する。まだ無い data. は data と別の文字列のまま
+        なので、同時書き込みを断る予約の鍵（_OpenWriters._key）も割れる。
         """
         relative = path.replace("\\", "/").lstrip("/")
-        root_real = os.path.realpath(self.root_dir)
-        real_path = os.path.realpath(os.path.join(root_real, relative))
+        try:
+            check_relative_path(relative)
+        except ValueError:
+            raise IOError("Access denied") from None
+        root_real = _resolve_real_path(self.root_dir)
+        real_path = _resolve_real_path(os.path.join(root_real, relative))
 
         # セキュリティチェック: ルートディレクトリ外へのアクセスを防ぐ。
         # 接頭辞は join(root, '') で作る。root がドライブ直下（'D:\\'）だと
@@ -531,6 +571,11 @@ class SFTPServerHandler(SFTPServerInterface):
         # コロンを含む名前は Windows では作成できないので、正規の要求では起きない。
         if os.path.splitdrive(leaf)[0] or os.path.isabs(leaf):
             raise IOError("Access denied")
+        # leaf も化ける名前を断る（親は _get_real_path が確かめる）
+        try:
+            check_relative_path(leaf)
+        except ValueError:
+            raise IOError("Access denied") from None
         parent_real = self._get_real_path(parent_rel)
         return os.path.join(parent_real, leaf)
 
@@ -667,7 +712,9 @@ class SFTPServerHandler(SFTPServerInterface):
             if writing:
                 dir_path = os.path.dirname(real_path)
                 if dir_path and not os.path.exists(dir_path):
-                    os.makedirs(dir_path)
+                    # 同じ新しいフォルダへの同時の書き込みで、後の方が
+                    # 「既にある」で失敗しないようにする（FTP・TFTP と同じ）
+                    os.makedirs(dir_path, exist_ok=True)
 
             if tracked and not self._open_writers.reserve(real_path):
                 # 開くと O_TRUNC が相手の書きかけを切り詰め、双方が成功で
@@ -1484,8 +1531,9 @@ class SFTPServerManager(QObject):
             # 続けると、上限を入れても正規の接続が入れなくなる
             transport.banner_timeout = self.banner_timeout_seconds
             transport.auth_timeout = self.auth_timeout_seconds
-            # 黙って消えた相手のセッションを終わらせる（keepalive_seconds を参照）
-            transport.set_keepalive(self.keepalive_seconds)
+            # 鍵交換が済むまでの期限（受け付けから。下の待ちを参照）
+            kex_deadline = (time.monotonic() + self.banner_timeout_seconds
+                            + self.auth_timeout_seconds)
             transport.add_server_key(self.host_key)
             
             # SFTP サブシステムを登録する。
@@ -1509,11 +1557,38 @@ class SFTPServerManager(QObject):
                 notify=lambda message, ip=client_addr[0]:
                     self._emit_activity(ip, message))
             
-            # SSHネゴシエーション開始
-            transport.start_server(server=server)
-            
-            # クライアントがチャネルを開くのを待つ
-            channel = transport.accept(timeout=20)
+            # SSHネゴシエーション開始。鍵交換にも受け付けからの期限を持たせる。
+            # paramiko は相手の KEXINIT を処理した時点で handshake の時計を止め、
+            # バナーの期限は 1 回の受信ごとに数え直すので、そこで黙る・少しずつ
+            # 送る相手は切られず、枠を握り続ける
+            negotiated = threading.Event()
+            transport.start_server(event=negotiated, server=server)
+            while (not negotiated.wait(0.1) and transport.is_active()
+                   and not stop_event.is_set()
+                   and time.monotonic() < kex_deadline):
+                pass
+            if not negotiated.is_set() or not transport.is_active():
+                # 失敗の扱いは、待つ形の start_server と同じ（下の except が記録する）
+                raise (transport.get_exception()
+                       or paramiko.SSHException("Negotiation failed."))
+            # 黙って消えた相手のセッションを終わらせる（keepalive_seconds を参照）。
+            # 鍵交換が済んでから入れる。途中（相手の NEWKEYS 待ち）で送ろうと
+            # すると受信が止まり、相手が後から NEWKEYS を送っても繋がらない
+            transport.set_keepalive(self.keepalive_seconds)
+
+            # 認証が済むまでは auth_timeout_seconds を期限に待つ。paramiko の
+            # サーバー側は auth_timeout を見ないので、鍵交換の直後から 20 秒を
+            # 数えると、認証に 20 秒より長く掛かった正規の相手を期限より前に切る
+            channel = None
+            deadline = time.monotonic() + self.auth_timeout_seconds
+            while (channel is None and transport.is_active()
+                   and not transport.is_authenticated()
+                   and not stop_event.is_set()
+                   and time.monotonic() < deadline):
+                channel = transport.accept(timeout=0.5)
+            # 認証が済んだら、クライアントがチャネルを開くのを待つ
+            if channel is None and transport.is_authenticated():
+                channel = transport.accept(timeout=20)
             if channel is None:
                 _log_limited("no channel",
                              f"[SFTP Server] No channel from {client_addr[0]}")

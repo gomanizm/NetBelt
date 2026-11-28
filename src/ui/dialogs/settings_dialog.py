@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QSpinBox, QFontComboBox, QColorDialog, QLabel, QTextEdit,
     QMessageBox, QCheckBox, QLineEdit, QFileDialog
 )
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont
 
 from core.config_manager import foreign_config_refusal
@@ -180,6 +181,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(QLabel("スキップ中のバージョン:"))
         skip_layout = QHBoxLayout()
         self.skipped_version_label = QLabel()
+        # 版はリリースのタグ由来。タグの形の文字をリッチテキストとして描かない
+        self.skipped_version_label.setTextFormat(Qt.TextFormat.PlainText)
         skip_layout.addWidget(self.skipped_version_label)
         skip_layout.addStretch()
         self.clear_skip_button = QPushButton("スキップを解除")

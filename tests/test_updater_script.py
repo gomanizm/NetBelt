@@ -443,7 +443,7 @@ class UpdaterEncodingTest(unittest.TestCase):
         （行の途中や日本語コメントの断片がコマンドとして実行され、
         更新が当たらない）。autocrlf に守られない経路は2つある:
           - GitHub が各リリースへ自動添付する Source code アーカイブ
-            （.github/release-body.md が GPL の対応ソースとして案内する）
+            （LICENSING.md が GPL の対応ソースとして案内する）
           - core.autocrlf=false / input での clone（Linux・macOS を含む）
 
         eol=crlf が付いていれば、どちらの経路でも CRLF で取り出される。

@@ -16,7 +16,9 @@ class PasteConfirmDialog(QDialog):
         self.setMinimumSize(480, 320)
 
         shown = text.replace("\r\n", "\n").replace("\r", "\n")
-        lines = len(shown.splitlines())
+        # 送る側と同じく LF だけを行の区切りに数える。splitlines() は FF・NEL・
+        # U+2028 なども区切りにして、機器へ送る行より多く数えてしまう
+        lines = shown.count("\n") + (0 if shown.endswith("\n") else 1)
 
         layout = QVBoxLayout(self)
         if "\r" in text or "\n" in text:

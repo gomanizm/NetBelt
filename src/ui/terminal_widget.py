@@ -1271,7 +1271,10 @@ class TerminalWidget(QWidget):
         bg = self._colour(attr.bg, QColor(settings["background_color"]))
         if attr.reverse:
             fg, bg = bg, fg
-        fmt.setForeground(fg)
+        # 色の指定が無い太字・下線は前景色を持たせず、パレットに従わせる
+        # (焼き込むと配色を変えたとき古い文字色のまま残る)
+        if attr.fg is not None or attr.bg is not None or attr.reverse:
+            fmt.setForeground(fg)
         if attr.bg is not None or attr.reverse:
             fmt.setBackground(bg)
         if attr.bold:
@@ -1609,10 +1612,15 @@ class TerminalWidget(QWidget):
         端末では LF は「1 行下へ」であって行頭へは戻らない (戻すのは
         CR)。アプリの文言は普通の改行で書かれているので、ここで
         CRLF へ直す。直さないと案内が階段状にずれて出る。
+
+        先頭に CAN (0x18) を付ける。受信が列の途中 (終端の来ない OSC /
+        DCS / SOS・PM・APC、途中で切れた CSI) で止まっていると、案内が
+        その列の続きとして飲み込まれて画面にも記録にも出ない。CAN は
+        パーサを通常の状態へ戻すだけで、画面と記録には何も出さない。
         """
         self.append_output(device_name,
-                           text.replace("\r\n", "\n")
-                               .replace("\n", "\r\n"))
+                           "\x18" + text.replace("\r\n", "\n")
+                                        .replace("\n", "\r\n"))
 
     def append_output(self, device_name: str, text: str) -> None:
         """
@@ -2390,13 +2398,15 @@ class TerminalWidget(QWidget):
                 if answer != QMessageBox.StandardButton.Ok:
                     return
 
-            # デフォルトのファイル名を生成（機器名_日時.log）
+            # デフォルトのファイル名を生成（機器名_日時.log）。機器名の
+            # / \ : などは _ にする（初期フォルダが変わる・ストリームに書く）
+            from core import save_defaults
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            default_filename = f"{tab_name}_{timestamp}.log"
+            default_filename = save_defaults.safe_file_name(
+                f"{tab_name}_{timestamp}.log", f"{timestamp}.log")
 
             # ファイル保存ダイアログを表示。前回保存した場所を覚えていれば
             # そこから、無ければこれまでどおり cwd/logs から始める
-            from core import save_defaults
             file_path, selected_filter = QFileDialog.getSaveFileName(
                 self,
                 "ログファイル保存",
@@ -2466,13 +2476,15 @@ class TerminalWidget(QWidget):
             )
             return
         
-        # デフォルトのファイル名を生成（機器名_日時.log）
+        # デフォルトのファイル名を生成（機器名_日時.log）。機器名の記号は
+        # 全ログ保存と同じく _ にする
+        from core import save_defaults
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        default_filename = f"{tab_name}_{timestamp}.log"
+        default_filename = save_defaults.safe_file_name(
+            f"{tab_name}_{timestamp}.log", f"{timestamp}.log")
 
         # ファイル保存ダイアログを表示。エクスポートと同じ「前回保存した場所」
         # を使う（利用者にとってはどちらもログファイルの置き場所）
-        from core import save_defaults
         file_path, selected_filter = QFileDialog.getSaveFileName(
             self,
             "ログ記録ファイル選択",

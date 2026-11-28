@@ -2,8 +2,10 @@
 import base64
 import codecs
 import hashlib
+import locale
 import os
 import paramiko
+import re
 import tempfile
 import threading
 import time
@@ -199,6 +201,36 @@ def _add_other_spelling_keys(keys, host, port, written_port=None):
     return list(dict.fromkeys(used))
 
 
+def _decode_known_hosts_line(raw_line):
+    """known_hosts の 1 行（bytes）を文字列にする。
+
+    UTF-8 として読める行はそのまま UTF-8 で読む。読めない行だけ、空白・
+    タブ・カンマで区切ったかたまりごとに、UTF-8 として読めれば UTF-8、
+    読めなければ既定の文字コードで読む。NetBelt が足す行は text モード・
+    既定の文字コード（日本語の Windows では cp932）で書くので、UTF-8 だけで
+    読むと日本語の名前が U+FFFD の列になり、その機器は毎回「未知」に戻って
+    鍵が変わっても黙って受け入れていた（実測）。かたまりごとに読むのは、
+    同じ行にある UTF-8 の名前（今まで読めていたもの）を巻き込まないため。
+    """
+    try:
+        return raw_line.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    fallback = locale.getpreferredencoding(False)
+    try:
+        codecs.lookup(fallback)
+    except LookupError:
+        # Python の知らない名前なら、今までどおり UTF-8 の置き換えで読む
+        return raw_line.decode("utf-8", errors="replace")
+    parts = []
+    for part in re.split(rb"([ \t,]+)", raw_line):
+        try:
+            parts.append(part.decode("utf-8"))
+        except UnicodeDecodeError:
+            parts.append(part.decode(fallback, errors="replace"))
+    return "".join(parts)
+
+
 def _iter_known_hosts_lines(path):
     """known_hosts を paramiko と同じ読み方で 1 行ずつ見る。
 
@@ -230,7 +262,7 @@ def _iter_known_hosts_lines(path):
         raw = raw[len(codecs.BOM_UTF8):]
     for lineno, raw_line in enumerate(raw.split(b"\n"), 1):
         raw_line = raw_line.rstrip(b"\r")
-        text = raw_line.decode("utf-8", errors="replace").strip()
+        text = _decode_known_hosts_line(raw_line).strip()
         if not text or text.startswith("#"):
             continue
         try:
@@ -386,7 +418,9 @@ def _load_known_hosts_into_client(client, path, broken):
     2 乗で重くなる（実測: 交互に 2,000 行で 6.5 秒。この間 known_hosts の錠を
     握ったまま）。読み方は paramiko のままなので、NetBelt が既定の文字コード
     （日本語の Windows では cp932）で保存した日本語のホスト名も今までどおり
-    読める（UTF-8 で読む自前のローダでは文字化けして「未知」に戻る。実測）。
+    読める（自前のローダも、UTF-8 として読めないかたまりは既定の文字コードで
+    読むが、半角カナだけの名前のように UTF-8 としても読めるバイト列は
+    UTF-8 で読むので別の名前になる）。
 
     Args:
         broken: unreadable_known_hosts_lines() の戻り値
@@ -404,8 +438,9 @@ def _load_known_hosts_into_client(client, path, broken):
             finally:
                 # 途中で読めなくなっても、読めた行（既定の文字コードで読んだ
                 # 名前のまま）は残して下の読み直しで足す。client.load_host_keys
-                # と同じ。捨てると cp932 で保存した日本語名が読み直しで
-                # 文字化けし、その機器が「未知」に戻る（実測）
+                # と同じ。捨てると自前のローダの読み方だけになり、UTF-8 と
+                # しても読める cp932 の名前（半角カナだけの名前など）が
+                # 別の名前になって、その機器が「未知」に戻る
                 client.get_host_keys()._entries.extend(loaded._entries)
         else:
             client.load_host_keys(str(path))
@@ -474,20 +509,53 @@ def _refuse_conflicting_host_key(path, hostname, key, endpoint=None):
            path, note))
 
 
+def _known_hosts_bytes_to_keep(path):
+    """保存のときに書き戻す、今の known_hosts の生バイト列。
+
+    BOM は剥がし、末尾に改行が無ければ足す（新しい行がつながらないように）。
+    鍵の行がまったく同じバイト列で重なっているときだけ、後ろの行を落とす
+    （書き直していた頃と同じく、同一行の重複は 1 本に畳む）。コメント行・
+    空行・読めない行は重なっていてもそのまま残す。
+    """
+    raw = Path(str(path)).read_bytes()
+    if raw.startswith(codecs.BOM_UTF8):
+        raw = raw[len(codecs.BOM_UTF8):]
+    seen, drop = set(), set()
+    for lineno, _text, raw_line, entry in _iter_known_hosts_lines(path):
+        if entry is None:
+            continue
+        # 比べるのは復号前のバイト列。復号した文字列は読み方の都合
+        # （errors="replace" で U+FFFD になるなど）で、別の名前でも同じ
+        # 文字列に見えることがある
+        line = raw_line.strip()
+        if line in seen:
+            drop.add(lineno)
+        seen.add(line)
+    if drop:
+        raw = b"\n".join(line for lineno, line in
+                         enumerate(raw.split(b"\n"), 1) if lineno not in drop)
+    if raw and not raw.endswith(b"\n"):
+        raw += os.linesep.encode("ascii")
+    return raw
+
+
 def _write_known_hosts_file(hostkeys, preserved, tmp_path):
     """書き出す内容を一時ファイルへ作る（本体の差し替えはしない）。
 
-    HostKeys.save は _entries を 1 件 1 行で書き出すので、
-    SSHClient.save_host_keys（items() を回し、lookup がその接続先の
-    先頭エントリを返す）と違い、同じ行を何本も書いたり食い違う鍵を
-    取り違えたりしない。
+    preserved（今のファイルの生バイト列）をそのまま書き、その後ろへ
+    hostkeys の行を足す。足す行は HostKeys.save と同じく text モード・
+    既定の文字コードで書く（改行も paramiko の書き出しにそろう）。
     """
-    hostkeys.save(str(tmp_path))
-    if preserved:
-        # paramiko は text モードで書くので、改行もそれに合わせる
-        with open(str(tmp_path), "ab") as f:
-            for raw in preserved:
-                f.write(raw + os.linesep.encode("ascii"))
+    with open(str(tmp_path), "wb") as f:
+        for raw in preserved:
+            f.write(raw)
+    with open(str(tmp_path), "a") as f:
+        for e in hostkeys._entries:
+            f.write(e.to_line())
+        # 差し替える前にディスクへ書き出す。名前の付け替えだけが先に記録
+        # されたまま電源が落ちると、known_hosts が空や 0 埋めになりうる
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def _save_known_hosts(known_hosts_path, entry, endpoint=None):
@@ -500,6 +568,12 @@ def _save_known_hosts(known_hosts_path, entry, endpoint=None):
     入れ直した鍵がファイルから消え、古い鍵が同じ行 3 本に増殖して唯一の
     正になる）。そこで、書く内容はそのつど錠の中でディスクから作り直し、
     今回保存する 1 件だけを足す。
+
+    OpenSSH と同じく、保存は今のファイルの末尾へ 1 行足すだけにする。
+    ファイル全体を HostKeys.save で書き直すと、コメント行・空行・4 列目
+    以降の注釈が消え、カンマ区切りの名前の行は名前ごとに割れ、
+    @revoked などの行は末尾へ移っていた。同じ名前・同じ鍵の行が
+    すでにあれば何も書かない。
 
     paramiko 4.0.0 の SSHClient.save_host_keys は保存先を "w" で開いて
     先に切り詰めるため、書いている途中で落ちると保存済みの鍵をまとめて
@@ -517,15 +591,16 @@ def _save_known_hosts(known_hosts_path, entry, endpoint=None):
         # 確かめてから書くまでを錠の中で通す。外で見ると、その間に
         # 別のプロセスが保存した鍵を見落とす
         _refuse_conflicting_host_key(path, entry[0], entry[1], endpoint)
-        hostkeys = paramiko.HostKeys()
         preserved = []
         if path.exists():
-            # paramiko が読めない行は書き出しに入らないので、黙って消える。
-            # 利用者が直すはずの行なので、そのまま書き戻す
-            broken = unreadable_known_hosts_lines(path)
-            preserved = [raw for _, _, raw in broken]
-            # ほかの行は、いまディスクにあるものだけを引き継ぐ
-            load_known_hosts(hostkeys, path)
+            disk = paramiko.HostKeys()
+            load_known_hosts(disk, path)
+            if (entry[0], entry[1].get_name(), entry[1].asbytes()) in \
+                    _entry_names_and_keys(disk._entries):
+                return      # 同じ名前・同じ鍵の行がすでにある
+            # 読めない行・コメント・注釈も含め、今の中身をそのまま残す
+            preserved = [_known_hosts_bytes_to_keep(path)]
+        hostkeys = paramiko.HostKeys()
         hostkeys.add(entry[0], entry[1].get_name(), entry[1])
         path.parent.mkdir(parents=True, exist_ok=True)
         # os.replace はドライブを跨げないので一時ファイルは同階層に作る
@@ -951,6 +1026,9 @@ class SSHConnection(QObject):
                            for no, text, _ in broken),
                known_hosts_path))
 
+    # 鍵とパスワードの両方があるときに、認証失敗の文言へ添える
+    KEY_NOT_PASSWORD_NOTE = "なお、鍵を指定しているためパスワードは使っていません。"
+
     def _auth_failure_message(self) -> str:
         """認証失敗の理由を、実際に使った手段に合わせて返す。
 
@@ -964,8 +1042,7 @@ class SSHConnection(QObject):
         if self.ssh_key:
             # 鍵を指定したときはパスワードを一切使わない。入力されて
             # いると「パスワードも試された」と誤解されるので、そう書く。
-            note = ("なお、鍵を指定しているためパスワードは使っていません。"
-                    if self.password else "")
+            note = self.KEY_NOT_PASSWORD_NOTE if self.password else ""
             return ("認証失敗: 指定した鍵がユーザー %s では受け付けられません"
                     "でした。機器側の authorized_keys にこの鍵の公開鍵が"
                     "登録されているか、ユーザー名が合っているかを"
@@ -1231,6 +1308,36 @@ class SSHConnection(QObject):
             # 文言は保存側が組み立てている（どちらの鍵かを含む）ので、
             # そのまま出す
             return self._fail(str(e), client, transports)
+        except paramiko.BadAuthenticationType as e:
+            # 機器がその認証方式を受け付けない（AuthenticationException の
+            # 子なので先に受ける）。パスワードの誤りと表示すると、正しい
+            # パスワードを疑って入れ直し続けることになる
+            # 一覧は認証前に機器が送る文字列で、文言は端末のパーサを通る。
+            # 方式名は ASCII の印字文字だけの名前なので、それ以外は載せない
+            # （ESC や改行で失敗したタブの表示を書き換えさせない）
+            allowed = [t for t in (e.allowed_types or [])
+                       if t and t.isascii() and t.isprintable()]
+            # パスワードで繋いでいて機器が keyboard-interactive を許すときは、
+            # paramiko が同じパスワードを keyboard-interactive で試し、それも
+            # 通らなかったときにだけここへ来る。方式は受け付けられているので、
+            # パスワードの誤りとして今までどおりの文言を出す
+            tried_interactively = (not self.ssh_key
+                                   and "keyboard-interactive" in allowed)
+            # 方式を 1 つも知らせない機器では、方式の不一致とは言えない
+            # （パスワードの誤りと区別できない）ので、今までどおりの文言を出す
+            if not self.username or tried_interactively or not allowed:
+                return self._fail(self._auth_failure_message(), client,
+                                  transports)
+            # 鍵とパスワードの両方があるときは、パスワードも試されたと
+            # 誤解されないよう _auth_failure_message と同じ添え書きを付ける
+            note = ("。" + self.KEY_NOT_PASSWORD_NOTE
+                    if self.ssh_key and self.password else "")
+            return self._fail(
+                "認証失敗: 機器が、設定した認証方式（%s）を受け付けません。"
+                "機器が受け付ける方式: %s%s"
+                % ("鍵" if self.ssh_key else "パスワード",
+                   ", ".join(allowed), note),
+                client, transports)
         except paramiko.AuthenticationException:
             return self._fail(self._auth_failure_message(), client, transports)
         except paramiko.BadHostKeyException:

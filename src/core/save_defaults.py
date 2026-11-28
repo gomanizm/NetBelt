@@ -1,4 +1,4 @@
-"""保存ダイアログへ渡す初期値（前回保存した場所）をまとめる。
+"""保存ダイアログへ渡す初期値（前回保存した場所と、既定のファイル名）をまとめる。
 
 保存の入口は端末（全ログ保存・ログ記録開始）、SNMP（結果・Trap の
 エクスポート）、Syslog（エクスポート・選択行の保存）と画面をまたいで
@@ -7,12 +7,19 @@
 ために、保存に成功したフォルダをここへ集めて覚える。
 
 覚えるのはフォルダのパス 1 つだけ。機器の設定や資格情報は書かない。
+
+既定のファイル名は safe_file_name で 1 要素に直す。機器名や機器が返した
+名前には区切りやドライブ指定などが入りうるので、そのまま初期フォルダと
+つなぐと別の場所や別の実体を指す。SFTP のダウンロードと端末のログの保存
+（全ログ保存・ログ記録開始）から使う。
 """
 import os
 import re
 import threading
 
 from PyQt6.QtWidgets import QMessageBox
+
+from core.safe_names import unsafe_name_reason
 
 # 覚えたフォルダの置き場所は ConfigManager が持つ
 # （settings.paths.last_save_dir。get_last_save_dir / set_last_save_dir）
@@ -32,6 +39,35 @@ TABLE_FILTERS = "テキスト (*.txt);;CSV (*.csv);;JSON (*.json)"
 
 # 絞り込み 1 件から拡張子を拾う（"CSV (*.csv)" -> ".csv"）
 _FILTER_EXTENSION = re.compile(r"\*(\.[A-Za-z0-9_]+)")
+
+# Windows のファイル名に使えない文字（区切り・ドライブ・ストリーム・制御文字）
+_UNSAFE_FILE_NAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe_file_name(name, fallback):
+    """機器名や機器が返した名前を、保存ダイアログの既定名（1 要素）に直す
+
+    名前をそのままフォルダと join すると、区切り・ドット 2 つ・ドライブ指定・
+    UNC でダイアログの初期フォルダが変わり、コロン・末尾のドット・予約デバイス
+    名では別の実体（代替データストリーム・別の名前・デバイス）に書かれる。
+    使えない文字は _ に置き換え、末尾のドットと空白を落とし、何も残らなければ
+    fallback を、予約デバイス名なら先頭に _ を足した名前を返す。
+    """
+    safe = _UNSAFE_FILE_NAME_CHARS.sub("_", name or "").rstrip(". ")
+    # Windows のネイティブの保存ダイアログは、名前欄の %NAME% を「保存」で
+    # 環境変数として展開する（%TEMP%x.txt は TEMP の隣へ書かれる）。設定済みの
+    # 変数を指す参照があれば % をすべて _ にする。対にならない % や未設定の
+    # 名前（100%.txt など）はそのまま残るので変えない
+    references = safe.split("%")[1:-1]
+    if references:
+        names = {key.upper() for key in os.environ}
+        if any(part.upper() in names for part in references):
+            safe = safe.replace("%", "_")
+    if safe in ("", ".", ".."):
+        return fallback
+    if unsafe_name_reason(safe) is not None:
+        safe = "_" + safe
+    return safe
 
 
 def _filter_extensions(selected_filter):

@@ -59,11 +59,13 @@ class LogRecordingDialog(QDialog):
         
         # タイトルラベル
         title_label = QLabel(f"【{self.device_name}】のログを記録中")
+        title_label.setTextFormat(Qt.TextFormat.PlainText)  # 機器名をタグとして描かない
         title_label.setStyleSheet("font-weight: bold; font-size: 11pt;")
         layout.addWidget(title_label)
         
         # ファイルパスラベル
         path_label = QLabel(f"保存先: {self.file_path}")
+        path_label.setTextFormat(Qt.TextFormat.PlainText)
         path_label.setWordWrap(True)
         path_label.setStyleSheet(theme.dim_style(self, font_size="9pt"))
         layout.addWidget(path_label)
@@ -120,7 +122,8 @@ class LogRecordingDialog(QDialog):
         組み立て、24 時間を超えたぶんは hours へ繰り上げる。
         """
         elapsed = datetime.now() - self.start_time
-        total_seconds = int(elapsed.total_seconds())
+        # 記録中に時計が開始時刻より前へ戻ると差が負になる。負は出さない
+        total_seconds = max(0, int(elapsed.total_seconds()))
         hours = total_seconds // 3600
         minutes = (total_seconds % 3600) // 60
         seconds = total_seconds % 60

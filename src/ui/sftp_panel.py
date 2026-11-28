@@ -4,13 +4,56 @@ from datetime import datetime
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTreeView, QToolBar,
     QPushButton, QLabel, QProgressBar, QMenu, QMessageBox,
-    QFileDialog, QInputDialog, QHeaderView
+    QFileDialog, QInputDialog, QHeaderView, QApplication
 )
-from PyQt6.QtCore import Qt, QModelIndex, pyqtSignal
+from PyQt6.QtCore import Qt, QEvent, QModelIndex, QObject, pyqtSignal
 from PyQt6.QtGui import QStandardItemModel, QStandardItem, QIcon, QAction, QDragEnterEvent, QDropEvent
 from typing import Optional
+from core import save_defaults
 from core.sftp_manager import SFTPManager
 from ui import theme
+
+
+class _PlainTextDialogs(QObject):
+    """parent が開くメッセージボックス・入力ダイアログを、最初の組版の前に平文へ切り替える
+
+    Show では遅い。Qt はその前（setVisible の中のレイアウト）に本文を
+    リッチテキストとして組み、<img src> のパス（UNC を含む）を開く。
+    Polish は表示の準備の最初に届くので、ここで切り替える
+    """
+
+    def __init__(self, parent_widget):
+        super().__init__()
+        self._parent_widget = parent_widget
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.Polish
+                and isinstance(obj, (QMessageBox, QInputDialog))
+                and obj.parentWidget() is self._parent_widget):
+            if isinstance(obj, QMessageBox):
+                obj.setTextFormat(Qt.TextFormat.PlainText)
+            else:
+                for label in obj.findChildren(QLabel):
+                    label.setTextFormat(Qt.TextFormat.PlainText)
+        return False
+
+
+def _plain_text(dialog_function, parent, *args, **kwargs):
+    """dialog_function（QMessageBox.warning など）を、本文を平文にして呼ぶ
+
+    本文には機器から届いた文字列（STATUS の文・一覧の名前・リンク先）や、
+    GitHub のリリースに由来する版の文字列（main_window の「未適用の更新」の
+    確認）のように、外から来た文字列が入る。既定の AutoText のままだと <a href=...> などを HTML として描き、
+    QMessageBox はそのリンクを外部で開く。静的関数は文字の形式を渡せない
+    ので、開いているあいだだけアプリにフィルタを掛けて表示の前に切り替える
+    """
+    app = QApplication.instance()
+    hook = _PlainTextDialogs(parent)
+    app.installEventFilter(hook)
+    try:
+        return dialog_function(parent, *args, **kwargs)
+    finally:
+        app.removeEventFilter(hook)
 
 
 class SFTPPanel(QWidget):
@@ -21,6 +64,10 @@ class SFTPPanel(QWidget):
     # シグナルをその場で配るので、転送スレッドが出したエラーもそこで届く。
     # 答えるまで終了が止まるうえ、そのとき接続は既に切ってある。
     _closing = False
+
+    # 機器から届く文字列のうち表示に残す本文の上限（文字数。clip_for_display。
+    # 超えたときは省略の添え書きが加わるので、表示する文はこれより長くなる）
+    ERROR_DISPLAY_LIMIT = 500
 
     # settings.sftp の既定値。src/resources/default_config.json に合わせてある
     SFTP_SETTING_DEFAULTS = {
@@ -186,6 +233,9 @@ class SFTPPanel(QWidget):
         
         # ステータスラベル
         self.status_label = QLabel("")
+        # パスとエラーの文面は機器から届く。HTML として描かない
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.path_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status_label)
 
         # 使い方の案内。このパネルはターミナルの SSH セッションに相乗りする
@@ -317,6 +367,9 @@ class SFTPPanel(QWidget):
     
     def _update_path_label(self, path: str) -> None:
         """パスの表示に機器名を添える"""
+        # 機器が返すパスは長さを選ばない。切るのは表示だけ（操作には
+        # マネージャが持つ元のパスを使う）
+        path = self.clip_for_display("%s" % path)
         if self.current_device:
             self.path_label.setText("%s: %s" % (self.current_device, path))
         else:
@@ -572,6 +625,8 @@ class SFTPPanel(QWidget):
             message: 完了メッセージ
         """
         self.progress_bar.setVisible(False)
+        # 文面には機器が返した名前が入る（長さは _on_error と同じく切る）
+        message = self.clip_for_display(message)
         if self._manager_is_live():
             self.status_label.setText(message)
         else:
@@ -581,6 +636,25 @@ class SFTPPanel(QWidget):
             # すると完了の知らせが消える（完了にはモーダルが無い）。両方出す
             self.status_label.setText("%s。%s" % (message, self.DROPPED_TEXT))
     
+    @staticmethod
+    def clip_for_display(text: str) -> str:
+        """上限を超える文は、本文を先頭と末尾の計 ERROR_DISPLAY_LIMIT 文字に切り、
+        あいだに省いた文字数の添え書きを挟む（返す文は添え書きの分だけ上限より長い）
+
+        機器から届く文字列はいくらでも長くなりうる。そのまま出すと組版で
+        GUI が止まり、折り返さない表示がパネルの最小幅を広げる。末尾には
+        残した写しの在り処（一時名の絶対パス）などの案内が来るので、先頭と
+        末尾を残し、末尾を多めに取る（長い名前の一時名のパスは 300 文字を
+        超えうる）。上限以下の文はそのまま返す
+        """
+        limit = SFTPPanel.ERROR_DISPLAY_LIMIT
+        if len(text) <= limit:
+            return text
+        head = 150
+        return "%s…（%s 文字を省略）…%s" % (
+            text[:head], format(len(text) - limit, ","),
+            text[len(text) - (limit - head):])
+
     def _on_error(self, error_message: str):
         """
         エラー発生時の処理
@@ -588,6 +662,9 @@ class SFTPPanel(QWidget):
         Args:
             error_message: エラーメッセージ
         """
+        # 機器の STATUS の文はいくらでも長くなりうる。そのまま出すと組版で
+        # GUI が止まり、折り返さない下の表示がパネルの最小幅を広げる
+        error_message = self.clip_for_display(error_message)
         self.progress_bar.setVisible(False)
         if self._manager_is_live():
             self.status_label.setText(f"エラー: {error_message}")
@@ -599,7 +676,7 @@ class SFTPPanel(QWidget):
         if self._closing:
             # 終了処理の途中。表示だけ残して戻る（_closing の説明を参照）
             return
-        QMessageBox.warning(self, "SFTP エラー", error_message)
+        _plain_text(QMessageBox.warning, self, "SFTP エラー", error_message)
     
     def _on_item_double_clicked(self, index: QModelIndex):
         """
@@ -770,21 +847,34 @@ class SFTPPanel(QWidget):
         # 「上書きしますか」とは聞かない。観測済みの種別が最優先で、
         # まだ一覧に現れていない送信中の名前も既存ファイルとして扱う
         known_is_dir = self._current_entries.get(name)
+        # 綴りの大小だけ違う既存のファイル。大文字小文字を区別しない機器
+        # （Windows 上のサーバーなど）では同じファイルで、確認なしだと送る
+        # 直前の確かめで断られ続ける（一覧を更新しても綴りは変わらない）
+        case_twin = None
+        if known_is_dir is None and name not in self._pending_upload_names:
+            folded = name.casefold()
+            case_twin = next((entry for entry, is_dir
+                              in self._current_entries.items()
+                              if not is_dir and entry.casefold() == folded),
+                             None)
         if known_is_dir is True:
             overwrites_file = False
         else:
             overwrites_file = (known_is_dir is False
-                               or name in self._pending_upload_names)
+                               or name in self._pending_upload_names
+                               or case_twin is not None)
         # 上書きを許すのは、利用者が承認したときか、確認しない設定のとき
         # だけ。それ以外は SFTPManager が送る直前にリモートを確かめる。
         # ここの判定は「最後に観測した一覧」に基づくので、ダイアログの間に
         # 別ディレクトリの一覧が届く／初回の一覧が未到着だと既存を見落とす
         overwrite_granted = not confirm
         if confirm and overwrites_file:
-            reply = QMessageBox.question(
-                self,
+            reply = _plain_text(QMessageBox.question, self,
                 "上書き確認",
-                f"リモートに '{name}' が既にあります。上書きしますか？",
+                (f"リモートに '{case_twin}' があります。大文字小文字を区別"
+                 f"しない機器では、'{name}' を送るとこれを上書きします。"
+                 "上書きしますか？" if case_twin is not None else
+                 f"リモートに '{name}' が既にあります。上書きしますか？"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No
             )
@@ -841,8 +931,12 @@ class SFTPPanel(QWidget):
         download_dir = self._get_sftp_setting(
             "default_download_path",
             self.SFTP_SETTING_DEFAULTS["default_download_path"])
-        suggested = os.path.join(download_dir, file_info['name'])
-        
+        # 機器が返した名前は区切り・ドライブ指定・コロンなどを含みうるので、
+        # 既定名は 1 要素の名前に直す（機器へ頼むパスは元の名前のまま）
+        suggested = os.path.join(
+            download_dir,
+            save_defaults.safe_file_name(file_info['name'], "download"))
+
         # 上書きの確認は保存ダイアログに任せず、ここで行う。ダイアログの確認に
         # 任せると承認したかどうかが download_file へ届かず、呼ばれた時点の
         # 有無から推し量るので、確認のあと外で作られた保存先を「承認済み」と
@@ -863,7 +957,7 @@ class SFTPPanel(QWidget):
             overwrite = os.path.exists(local_path)
             if not overwrite:
                 break
-            reply = QMessageBox.question(
+            reply = _plain_text(QMessageBox.question,
                 self,
                 "上書き確認",
                 "'%s' が既にあります。上書きしますか？\n%s"
@@ -930,8 +1024,7 @@ class SFTPPanel(QWidget):
         # 確認ダイアログ（settings.sftp.confirm_delete）
         if self._get_sftp_setting(
                 "confirm_delete", self.SFTP_SETTING_DEFAULTS["confirm_delete"]):
-            reply = QMessageBox.question(
-                self,
+            reply = _plain_text(QMessageBox.question, self,
                 "削除確認",
                 f"'{file_info['name']}' を削除しますか？",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1013,8 +1106,7 @@ class SFTPPanel(QWidget):
             current_mode_str = format(current_mode, '04o')  # 0o1777 -> '1777'
 
         # 新しいパーミッションを入力
-        new_mode_str, ok = QInputDialog.getText(
-            self,
+        new_mode_str, ok = _plain_text(QInputDialog.getText, self,
             "パーミッション変更",
             applies_to +
             "新しいパーミッションを8進数で入力してください:\n"

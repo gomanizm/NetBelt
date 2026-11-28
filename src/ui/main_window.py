@@ -3,10 +3,11 @@ from PyQt6.QtWidgets import (
     QTabWidget, QScrollArea, QLabel, QTabBar,
     QMenuBar, QMenu, QStatusBar, QMessageBox, QDialog, QToolBar
 )
+from PyQt6 import sip
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QPoint, QTimer
 from .device_tree import DeviceTree
 from .terminal_widget import TerminalWidget
-from .sftp_panel import SFTPPanel
+from .sftp_panel import SFTPPanel, _plain_text
 from .sftp_server_panel import SFTPServerPanel
 from .tftp_server_panel import TFTPServerPanel
 from .ftp_server_panel import FTPServerPanel
@@ -1003,7 +1004,10 @@ class MainWindow(QMainWindow):
                     # 既に append_output へ接続済みのシグナルへ流す。
                     ssh.output_received.emit("\r\n接続失敗\r\n")
             except Exception as e:
-                ssh.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
+                # 接続待ちの間にタブが閉じられると接続オブジェクトは破棄済みで、
+                # emit が RuntimeError になる。捨てた接続の失敗は知らせない
+                if not sip.isdeleted(ssh):
+                    ssh.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
         
         threading.Thread(target=connect_thread, daemon=True).start()
     
@@ -1087,12 +1091,15 @@ class MainWindow(QMainWindow):
         def connect_thread():
             try:
                 success = serial_conn.connect()
-                if not success:
+                # 接続待ちの間にタブが閉じられると接続オブジェクトは破棄済みで、
+                # emit が RuntimeError になる。捨てた接続の失敗は知らせない
+                if not success and not sip.isdeleted(serial_conn):
                     # GUIスレッド外からウィジェットを直接触らない。
                     # 既に append_output へ接続済みのシグナルへ流す。
                     serial_conn.output_received.emit("\r\n接続失敗\r\n")
             except Exception as e:
-                serial_conn.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
+                if not sip.isdeleted(serial_conn):
+                    serial_conn.error_occurred.emit(f"接続スレッドエラー: {str(e)}")
         
         threading.Thread(target=connect_thread, daemon=True).start()
     
@@ -1172,7 +1179,9 @@ class MainWindow(QMainWindow):
         def connect_thread():
             try:
                 success = telnet.connect()
-                if not success:
+                # 接続待ちの間にタブが閉じられた接続は破棄済みのことがあり、
+                # emit が RuntimeError になる。捨てた接続の失敗は知らせない
+                if not success and not telnet._disposed:
                     # GUIスレッド外からウィジェットを直接触らない。
                     # 既に append_output へ接続済みのシグナルへ流す。
                     telnet.output_received.emit("\r\n接続失敗\r\n")
@@ -2828,14 +2837,22 @@ for details.
         print(f"SFTP Error [{device_name}]: {error_message}")
         if not self._is_current_connection(device_name, conn):
             return
-        self.status_bar.showMessage(f"SFTP エラー ({device_name}): {error_message}")
+        # ログには全文を残し、ステータスバーにはパネルと同じく切って出す
+        # （長い文が出ている間は再描画のたびに時間が掛かる）
+        self.status_bar.showMessage(
+            f"SFTP エラー ({device_name}): "
+            f"{SFTPPanel.clip_for_display(error_message)}")
     
     def _check_for_updates_on_startup(self):
-        """起動時の更新チェック"""
-        # 設定で無効化されている場合はスキップ
-        if not self.config_manager.get_check_on_startup():
-            return
-        
+        """起動時の更新チェック
+
+        未適用の更新の提示と古い更新ファイルの掃除は、設定に関係なく行う。
+        設定で切れるのは GitHub への問い合わせだけ。掃除までまとめて
+        飛ばしていたときは、起動時の確認を切った利用者の更新フォルダに
+        ZIP や中断した .part が積もり続けていた。
+        """
+        check_on_startup = self.config_manager.get_check_on_startup()
+
         # 未適用の更新をチェック。
         # 更新チェックの失敗で起動そのものを止めない。ここを素通しに
         # していたときは、走査中に ZIP が消えただけで MainWindow() が
@@ -2850,13 +2867,20 @@ for details.
         import threading
         def check_thread():
             try:
+                # 設定で無効化されている場合は問い合わせず、掃除だけ行う。
+                # 掃除にトークンは要らないので読まない（別の PC で保存された
+                # トークンだと、問い合わせないのに復号の失敗がログに残る）
+                if not check_on_startup:
+                    VersionManager().cleanup_old_updates(24)
+                    return
+
                 # GitHubトークンを取得
                 github_token = self.config_manager.get_github_token()
                 version_mgr = VersionManager(github_token=github_token)
                 
                 # 古い更新ファイルをクリーンアップ
                 version_mgr.cleanup_old_updates(24)
-                
+
                 update_info = version_mgr.check_for_updates()
                 
                 if update_info and update_info.get('error'):
@@ -2941,8 +2965,10 @@ for details.
             return
         pending_version, zip_path, file_age_hours = best
 
-        # 適用確認ダイアログ
-        reply = QMessageBox.question(
+        # 適用確認ダイアログ。控えの版（リリースのタグ由来）をタグとして
+        # 描かないよう、本文は平文にする
+        reply = _plain_text(
+            QMessageBox.question,
             self,
             "未適用の更新",
             f"前回ダウンロードした更新 v{pending_version}"

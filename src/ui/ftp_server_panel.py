@@ -223,14 +223,18 @@ class FTPServerPanel(QWidget):
         _restore_port(self.port_spin, settings.get("port"))
         if _text_setting(settings, "username"): self.username_edit.setText(settings["username"])
         if _text_setting(settings, "password"): self.password_edit.setText(settings["password"])
-        anonymous = bool(settings.get("anonymous", False))
+        # 許可の欄は真偽値と整数だけを受け付け、それ以外は許可しない側で読む。
+        # bool() だと手で書いた "false" / "no" も空でない文字列なので許可に化ける
+        anonymous = settings.get("anonymous", False)
+        anonymous = bool(anonymous) if isinstance(anonymous, int) else False
         self.anonymous_check.setChecked(anonymous)
         # 書き込みの可否を持っていない古い設定は、これまでどおり
         # 書き込みを許した状態で読む。黙って読み取り専用にすると、
         # 機器からのアップロードがある日から通らなくなる。
         # 新規（匿名も未設定）は許可しない側から始める。
+        anonymous_write = settings.get("anonymous_write", anonymous)
         self.anonymous_write_check.setChecked(
-            bool(settings.get("anonymous_write", anonymous)))
+            bool(anonymous_write) if isinstance(anonymous_write, int) else False)
         self.anonymous_write_check.setEnabled(anonymous)
         passive_default = (self.passive_lo_spin.value(),
                            self.passive_hi_spin.value())
@@ -295,6 +299,9 @@ class FTPServerPanel(QWidget):
         """サーバー停止時の処理"""
         self.status_label.setText("🔴 停止中")
         self.status_label.setStyleSheet("color: #f44336; font-weight: bold; font-size: 14px;")
+        # 待受が止まって停止したとき（停止ボタンを経ない）も入力を戻す
+        self.start_btn.setVisible(True); self.stop_btn.setVisible(False)
+        for w in self._inputs: w.setEnabled(True)
         # 進行中のまま残った行を確定させる。放置すると "1%" 等の表示が
         # 止めたあとも残り続ける
         for st in self._active.values():

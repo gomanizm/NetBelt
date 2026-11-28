@@ -100,13 +100,26 @@ class SingleInstanceGuard(QObject):
         if self._lock is not None or self._lock_unusable:
             return True
         try:
-            lock = QLockFile(default_lock_path(self._name))
+            path = default_lock_path(self._name)
+            lock = QLockFile(path)
             # 既定の 30 秒で勝手に失効すると、長く動かしている方の錠が
             # 無効になって 2 つ目が開いてしまう。自動失効は切る。異常終了で
             # 残った錠は、持ち主のプロセスが居なくなった時点で取り直せる
             # （実測: 保持プロセスを kill したあとの tryLock(0) は True）
             lock.setStaleLockTime(0)
-            if lock.tryLock(0):
+            taken = lock.tryLock(0)
+            if (not taken
+                    and lock.error() == QLockFile.LockError.LockFailedError):
+                # QLockFile は、錠の PID を同じ名前の生きているプロセス（自分・
+                # onefile の起動部など）が引き継いだ錠や、中身の読めない錠・
+                # 別のホストの錠を古いと判定しない。誰も持っていなければ消せる
+                # ので、PID によらず古い錠として外すのを 1 回試す。持ち主が
+                # 生きている錠（同じプロセスの別の guard を含む）は、持ち主の
+                # ハンドルが開いたままなので Windows では削除が失敗し
+                # （実測: removeStaleLockFile は False）、取り直しも断られる
+                lock.removeStaleLockFile()
+                taken = lock.tryLock(0)
+            if taken:
                 self._lock = lock
                 return True
             if lock.error() == QLockFile.LockError.LockFailedError:
@@ -209,6 +222,10 @@ class SingleInstanceGuard(QObject):
         if window is None:
             # まだ窓が無い。合図を取っておき、set_window() で前へ出す
             self._pending_raise = True
+            return
+        if getattr(window, "_shutting_down", False):
+            # 終了処理に入った窓は出し直さない。show() が Qt の自動終了を
+            # 取り消し、後始末を済ませた窓が動き続けてしまう
             return
         state = window.windowState()
         if state & Qt.WindowState.WindowMinimized:

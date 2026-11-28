@@ -114,16 +114,36 @@ class SerialConnection(QObject):
                 return False
 
             refused = None
+            stopped = False
             with self._baud_lock:
                 self.serial_conn = port
+                if self._should_stop:
+                    # 上の確認から serial_conn へ入れるまでの間に後始末が走った。
+                    # dispose() は印を立ててから serial_conn を見るので、入れて
+                    # すぐ印を見直せば、どちらかが必ずこのポートを閉じる。
+                    # 入れる・見る・外すの間に呼び出しを挟まないので、ここで
+                    # 閉じるのは後始末がこのポートを見ていないときだけになる
+                    self.serial_conn = None
+                    stopped = True
                 # 開いている最中に set_baudrate されていたら、開くときに
                 # 使った値は古い。開き終えたポートへ合わせ直す
-                if (self.baudrate != opened_at
+                elif (self.baudrate != opened_at
                         and not self._apply_baudrate(port, self.baudrate)):
                     # ポートは開いたときの速度のまま。新しい値を名乗ると、
                     # 文字化けしているのに接続メッセージが違う速度を示す
                     refused = self.baudrate
                     self.baudrate = opened_at
+
+            if stopped:
+                try:
+                    port.close()
+                except Exception as e:
+                    print(f"切断エラー: {e}")   # dispose と同じく握る
+                return False
+            if self._should_stop:
+                # serial_conn へ入れた後に後始末が着地した。ポートは後始末が
+                # 閉じるので、ここでは閉じない（二重の close を避ける）
+                return False
             self._is_connected = True
             
             # 接続成功メッセージ

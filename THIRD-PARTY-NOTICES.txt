@@ -12,23 +12,23 @@ NetBelt 本体のライセンスは GNU General Public License v3.0 です。
 一覧
 ------------------------------------------------------------------------------
   bcrypt                       5.0.0        Apache-2.0
-  certifi                      2026.7.22    MPL-2.0
+  certifi                      2026.10.23   MPL-2.0
   cffi                         2.0.0        MIT
   charset-normalizer           3.5.2        MIT
-  cryptography                 46.0.3       Apache-2.0 OR BSD-3-Clause
+  cryptography                 50.0.2       Apache-2.0 OR BSD-3-Clause
   idna                         3.20         BSD-3-Clause
   packaging                    25.0         Apache-2.0 OR BSD-2-Clause
   paramiko                     4.0.0        LGPL-2.1-or-later
-  pip                          26.2.1       MIT
-  pyasn1                       0.6.4        BSD-2-Clause
+  pip                          26.3         MIT
+  pyasn1                       0.6.5        BSD-2-Clause
   pycparser                    2.23         BSD-3-Clause
   pyftpdlib                    2.2.0        MIT
-  PyNaCl                       1.6.1        Apache-2.0
+  PyNaCl                       1.6.2        Apache-2.0
   PyQt6                        6.10.1       GPL-3.0-only
   PyQt6-Qt6                    6.10.1       LGPL v3
   PyQt6_sip                    13.10.3      BSD-2-Clause
   pyserial                     3.5          BSD
-  pysnmp                       7.1.28       BSD-2-Clause
+  pysnmp                       7.1.31       BSD-2-Clause
   pywin32-ctypes               0.2.3        BSD-3-Clause
   requests                     2.34.2       Apache-2.0
   setuptools                   80.9.0       MIT
@@ -244,12 +244,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-certifi 2026.7.22
+certifi 2026.10.23
 ライセンス: MPL-2.0
 配布元: https://github.com/certifi/python-certifi
 ==============================================================================
 
---- certifi-2026.7.22.dist-info\licenses\LICENSE ---
+--- certifi-2026.10.23.dist-info\licenses\LICENSE ---
 This package contains a modified version of ca-bundle.crt:
 
 ca-bundle.crt -- Bundle of CA Root Certificates
@@ -304,7 +304,7 @@ documentation is licensed as follows:
 ==============================================================================
 charset-normalizer 3.5.2
 ライセンス: MIT
-配布元: https://github.com/jawah/charset_normalizer/blob/master/CHANGELOG.md
+配布元: https://github.com/jawah/charset_normalizer
 ==============================================================================
 
 --- charset_normalizer-3.5.2.dist-info\licenses\LICENSE ---
@@ -331,17 +331,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-cryptography 46.0.3
+cryptography 50.0.2
 ライセンス: Apache-2.0 OR BSD-3-Clause
 配布元: https://github.com/pyca/cryptography
 ==============================================================================
 
---- cryptography-46.0.3.dist-info\licenses\LICENSE ---
+--- cryptography-50.0.2.dist-info\licenses\LICENSE ---
 This software is made available under the terms of *either* of the licenses
 found in LICENSE.APACHE or LICENSE.BSD. Contributions to cryptography are made
 under the terms of *both* these licenses.
 
---- cryptography-46.0.3.dist-info\licenses\LICENSE.APACHE ---
+--- cryptography-50.0.2.dist-info\licenses\LICENSE.APACHE ---
 
                                  Apache License
                            Version 2.0, January 2004
@@ -545,7 +545,7 @@ under the terms of *both* these licenses.
    See the License for the specific language governing permissions and
    limitations under the License.
 
---- cryptography-46.0.3.dist-info\licenses\LICENSE.BSD ---
+--- cryptography-50.0.2.dist-info\licenses\LICENSE.BSD ---
 Copyright (c) Individual contributors.
 All rights reserved.
 
@@ -577,7 +577,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ==============================================================================
 idna 3.20
 ライセンス: BSD-3-Clause
-配布元: https://github.com/kjd/idna/blob/master/HISTORY.md
+配布元: https://github.com/kjd/idna
 ==============================================================================
 
 --- idna-3.20.dist-info\licenses\LICENSE.md ---
@@ -616,7 +616,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ==============================================================================
 packaging 25.0
 ライセンス: Apache-2.0 OR BSD-2-Clause
-配布元: https://packaging.pypa.io/
+配布元: https://github.com/pypa/packaging
 ==============================================================================
 
 --- packaging-25.0.dist-info\licenses\LICENSE ---
@@ -831,7 +831,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ==============================================================================
 paramiko 4.0.0
 ライセンス: LGPL-2.1-or-later
-配布元: https://docs.paramiko.org
+配布元: https://github.com/paramiko/paramiko
 ==============================================================================
 
 --- paramiko-4.0.0.dist-info\licenses\LICENSE ---
@@ -1339,12 +1339,12 @@ necessary.  Here is a sample; alter the names:
 That's all there is to it!
 
 ==============================================================================
-pip 26.2.1
+pip 26.3
 ライセンス: MIT
-配布元: https://pip.pypa.io/en/stable/news/
+配布元: https://pip.pypa.io/
 ==============================================================================
 
---- pip-26.2.1.dist-info\licenses\LICENSE.txt ---
+--- pip-26.3.dist-info\licenses\LICENSE.txt ---
 Copyright (c) 2008-present The pip developers (see AUTHORS.txt file)
 
 Permission is hereby granted, free of charge, to any person obtaining
@@ -1366,7 +1366,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
---- pip-26.2.1.dist-info\licenses\src\pip\_vendor\certifi\LICENSE ---
+--- pip-26.3.dist-info\licenses\src\pip\_vendor\certifi\LICENSE ---
 This package contains a modified version of ca-bundle.crt:
 
 ca-bundle.crt -- Bundle of CA Root Certificates
@@ -1388,7 +1388,7 @@ one at http://mozilla.org/MPL/2.0/.
 ***** END LICENSE BLOCK *****
 @(#) $RCSfile: certdata.txt,v $ $Revision: 1.80 $ $Date: 2011/11/03 15:11:58 $
 
---- pip-26.2.1.dist-info\licenses\src\pip\_vendor\idna\LICENSE.md ---
+--- pip-26.3.dist-info\licenses\src\pip\_vendor\idna\LICENSE.md ---
 BSD 3-Clause License
 
 Copyright (c) 2013-2026, Kim Davies and contributors.
@@ -1421,7 +1421,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- pip-26.2.1.dist-info\licenses\src\pip\_vendor\msgpack\COPYING ---
+--- pip-26.3.dist-info\licenses\src\pip\_vendor\msgpack\COPYING ---
 Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
 
    Licensed under the Apache License, Version 2.0 (the "License");
@@ -1436,7 +1436,7 @@ Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
    See the License for the specific language governing permissions and
    limitations under the License.
 
---- pip-26.2.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.APACHE ---
+--- pip-26.3.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.APACHE ---
 
                                  Apache License
                            Version 2.0, January 2004
@@ -1615,7 +1615,7 @@ Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
 
    END OF TERMS AND CONDITIONS
 
---- pip-26.2.1.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.BSD ---
+--- pip-26.3.dist-info\licenses\src\pip\_vendor\packaging\LICENSE.BSD ---
 Copyright (c) Donald Stufft and individual contributors.
 All rights reserved.
 
@@ -1641,12 +1641,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-pyasn1 0.6.4
+pyasn1 0.6.5
 ライセンス: BSD-2-Clause
 配布元: https://github.com/pyasn1/pyasn1
 ==============================================================================
 
---- pyasn1-0.6.4.dist-info\licenses\LICENSE.rst ---
+--- pyasn1-0.6.5.dist-info\licenses\LICENSE.rst ---
 Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com>
 All rights reserved.
 
@@ -1737,12 +1737,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-PyNaCl 1.6.1
+PyNaCl 1.6.2
 ライセンス: Apache-2.0
 配布元: https://github.com/pyca/pynacl/
 ==============================================================================
 
---- pynacl-1.6.1.dist-info\licenses\LICENSE ---
+--- pynacl-1.6.2.dist-info\licenses\LICENSE ---
                               Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -1917,6 +1917,26 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    defend, and hold each Contributor harmless for any liability
    incurred by, or claims asserted against, such Contributor by reason
    of your accepting any such warranty or additional liability.
+
+--- pynacl-1.6.2.dist-info\licenses\licenses\LICENSE.libsodium.txt ---
+/*
+ * ISC License
+ *
+ * Copyright (c) 2013-2026
+ * Frank Denis <j at pureftpd dot org>
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
 
 ==============================================================================
 PyQt6 6.10.1
@@ -2810,12 +2830,12 @@ pyserial 3.5
   上記の配布元を参照してください）
 
 ==============================================================================
-pysnmp 7.1.28
+pysnmp 7.1.31
 ライセンス: BSD-2-Clause
 配布元: https://pysnmp.com
 ==============================================================================
 
---- pysnmp-7.1.28.dist-info\licenses\LICENSE.rst ---
+--- pysnmp-7.1.31.dist-info\licenses\LICENSE.rst ---
 Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com>
 Copyright (c) 2022-2026, LeXtudio Inc. <support@lextudio.com>
 All rights reserved.
@@ -2881,7 +2901,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ==============================================================================
 requests 2.34.2
 ライセンス: Apache-2.0
-配布元: https://requests.readthedocs.io
+配布元: https://github.com/psf/requests
 ==============================================================================
 
 --- requests-2.34.2.dist-info\licenses\LICENSE ---
@@ -4654,7 +4674,7 @@ IN THE SOFTWARE.
 ==============================================================================
 urllib3 2.8.0
 ライセンス: MIT
-配布元: https://github.com/urllib3/urllib3/blob/main/CHANGES.rst
+配布元: https://github.com/urllib3/urllib3
 ==============================================================================
 
 --- urllib3-2.8.0.dist-info\licenses\LICENSE.txt ---

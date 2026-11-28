@@ -50,6 +50,23 @@ EXCLUDED_FROM_EXE = {
 }
 
 
+# 配布元として先に採る Project-URL のラベル（小文字）。changelog などが先頭に
+# 並ぶパッケージで、配布元が変更履歴のページにならないようにする
+HOME_LABELS = {"homepage", "home", "source", "repository", "code"}
+
+
+def homepage_of(dist):
+    """配布元の URL。Home-page の欄が無ければ Project-URL から選ぶ"""
+    home = dist.metadata.get("Home-page") or ""
+    if home:
+        return home
+    urls = [v.split(",", 1) for v in dist.metadata.get_all("Project-URL") or [] if "," in v]
+    for label, url in urls:
+        if label.strip().lower() in HOME_LABELS:
+            return url.strip()
+    return urls[0][1].strip() if urls else ""
+
+
 def license_of(dist):
     meta = dist.metadata
     name = (meta.get("Name") or "").strip().lower()
@@ -199,11 +216,7 @@ def main():
         out.append("=" * 78)
         out.append("%s %s" % (name, d.version))
         out.append("ライセンス: %s" % license_of(d))
-        home = d.metadata.get("Home-page") or ""
-        for key in ("Project-URL",):
-            for v in d.metadata.get_all(key) or []:
-                if not home and "," in v:
-                    home = v.split(",", 1)[1].strip()
+        home = homepage_of(d)
         if home:
             out.append("配布元: %s" % home)
         out.append("=" * 78)

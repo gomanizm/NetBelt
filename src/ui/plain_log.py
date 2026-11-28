@@ -22,13 +22,32 @@ QTextEdit.append() が平文を渡されたときに行う処理と同じで、�
 （実測。chr(10) / chr(13) / CRLF / chr(11) / chr(12) / U+0085 / U+2028 /
 U+2029 のどれでも 2 行に割れた。Qt が枠の区切りに使う U+FDD0 / U+FDD1 も
 同じで、toPlainText() では chr(10) になる）。届いた文字列は insertText へ渡す前に
-fold_to_one_line() で 1 行へ畳む。値は捨てずに見える表記へ置き換えるので、
-要求名はログにもエクスポートにも残る。
+fold_to_one_line() で 1 行へ畳む。畳むときは値を捨てずに見える表記へ
+置き換える。
+
+そのうえで、畳んだ 1 行が MAX_LINE_CHARS（1,024 文字）を超える分は切り、
+省いた文字数を添える（clip_to_limit()）。切った分はログにもエクスポートにも
+残らない。切る理由: ログ欄は折り返しありで、切れ目の無い長い行の組版は長さの
+二乗で重い（TFTP の受け口の上限を入れる前の実測。60,000 文字の名前の RRQ
+1 個で GUI が約 244ms 止まり、毎秒 4 個送り続けると GUI の 99% が止まった。
+TFTP は認証が無いので、届く相手ならだれでも GUI を止められた）。今は
+core/tftp_server が 512 オクテットを超える RRQ / WRQ を受け口で断るので、
+TFTP からその長さの名前はログまで届かない。この上限が今も効くのは、畳むと
+広がる文字（改行や FS などの制御文字）を並べた 512 オクテット以内の名前と、
+内蔵 FTP・内蔵 SFTP でログインした相手の長い名前。改行などを含まない、
+ふつうの名前の TFTP の要求（512 オクテットまで）は、名前だけで上限を超える
+ことは無い。
+ただし改行は畳むと 2 文字以上の表記に広がるので、改行を並べた名前は
+512 オクテット以内でも切れうる。保存先を開けなかった行も、OS のエラー文に
+同じ名前が入るので、名前が数百文字あると末尾が切れる。
 
 FTP / SFTP のログは転送名が届くのがログイン後なので前提は重いが、同じ
 実装を共有しているため 3 パネルとも同じ経路に揃える。
 """
 from PyQt6.QtGui import QTextCursor
+
+# 1 行に残す文字数の上限（畳んだ後の文字数。clip_to_limit）
+MAX_LINE_CHARS = 1024
 
 # 置き換え表。ソースへ生の制御文字を書かないよう chr() で組み立てる
 # （見えない文字はレビューでも差分でも追えない）。バックスラッシュも
@@ -57,8 +76,8 @@ _LINE_BREAKS = (
 def fold_to_one_line(line):
     """行を割れる文字を見える表記へ置き換え、1 行に畳んで返す。
 
-    値そのものは捨てない。機器から届いた名前をあとから読み解けるように
-    しておく（捨てると、何を要求されたのか分からなくなる）。
+    ここでは値を捨てない。機器から届いた名前をあとから読み解けるように
+    しておく。長さの上限で切るのは、畳んだ後に clip_to_limit() が行う。
 
     残る制限: 元からあるバックスラッシュは逃がさないので、本物の区切り文字と、
     機器が文字どおり送ってきた同じ表記（バックスラッシュ + "n" や "x1c"）は
@@ -76,10 +95,29 @@ def fold_to_one_line(line):
     return line
 
 
+def clip_to_limit(line):
+    """1 行が MAX_LINE_CHARS を超えるときは先頭だけを残し、省いた文字数を添える
+
+    上限以下の行はそのまま返す。切った分は捨てる（モジュールの説明を参照）。
+
+    Args:
+        line: 畳んだ後の 1 行
+
+    Returns:
+        上限以下の行、または先頭 MAX_LINE_CHARS 文字 + 「…（以下 N 文字を省略）」
+    """
+    if len(line) <= MAX_LINE_CHARS:
+        return line
+    return "%s…（以下 %s 文字を省略）" % (
+        line[:MAX_LINE_CHARS], format(len(line) - MAX_LINE_CHARS, ","))
+
+
 def append_line(text_edit, line):
     """ログの末尾へ 1 行足し、末尾まで送る
 
     表示中のカーソル・選択範囲には触らない（別のカーソルで書き足す）。
+    行は 1 行へ畳んでから、上限を超える分を切る（数えるのは前置きを含めた
+    畳んだ後の文字数）。
 
     Args:
         text_edit: 追記先の QTextEdit
@@ -91,7 +129,7 @@ def append_line(text_edit, line):
     cursor.beginEditBlock()
     if not document.isEmpty():
         cursor.insertBlock()
-    cursor.insertText(fold_to_one_line(line))
+    cursor.insertText(clip_to_limit(fold_to_one_line(line)))
     cursor.endEditBlock()
     scrollbar = text_edit.verticalScrollBar()
     scrollbar.setValue(scrollbar.maximum())
