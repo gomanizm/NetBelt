@@ -20,7 +20,7 @@ NetBelt 本体のライセンスは GNU General Public License v3.0 です。
   packaging                    25.0         Apache-2.0 OR BSD-2-Clause
   paramiko                     4.0.0        LGPL-2.1-or-later
   pip                          26.2.1       MIT
-  pyasn1                       0.6.4        BSD-2-Clause
+  pyasn1                       0.6.5        BSD-2-Clause
   pycparser                    2.23         BSD-3-Clause
   pyftpdlib                    2.2.0        MIT
   PyNaCl                       1.6.1        Apache-2.0
@@ -1641,12 +1641,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-pyasn1 0.6.4
+pyasn1 0.6.5
 ライセンス: BSD-2-Clause
 配布元: https://github.com/pyasn1/pyasn1
 ==============================================================================
 
---- pyasn1-0.6.4.dist-info\licenses\LICENSE.rst ---
+--- pyasn1-0.6.5.dist-info\licenses\LICENSE.rst ---
 Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com>
 All rights reserved.
 
