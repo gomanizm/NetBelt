@@ -3,6 +3,12 @@
 このファイルの形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に、
 バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [Unreleased]
+
+### セキュリティ
+
+- SNMP の処理に使う pyasn1 を 0.6.4 から 0.6.5 へ更新しました。細工した SNMP のデータ（GET / WALK の応答や Trap）を受け取ると、その解析で CPU を使い切ることがある脆弱性（GHSA-fm9c-5rcf-2q5p / CVE-2026-119194、GHSA-9m75-vc3g-4x39 / CVE-2026-119195、GHSA-2qm8-x737-gmw5 / CVE-2026-119196、GHSA-mm57-4v3p-rchx / CVE-2026-119197）を直したものです。SNMP の使い方は変わりません
+
 ## [1.3.4] - 2026-10-12
 
 ### セキュリティ

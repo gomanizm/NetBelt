@@ -26,7 +26,8 @@ cryptography.hazmat.primitives.ciphers の modes を読む）。
     高水準 API の名前が読み込めること。非推奨の別名に頼っていないこと
   - core.snmp_manager の _PYSNMP_AVAILABLE が True であること。
     DeprecationWarning を例外にしても True のままであること
-  - pyasn1 が CVE-2026-59885 の修正版（0.6.4）以上であること
+  - pyasn1 が CVE-2026-59885（0.6.4 で修正）と、GHSA-fm9c-5rcf-2q5p ほか
+    3 件（0.6.5 で修正）を直した版（0.6.5）以上であること
   - v3 の暗号（DES・3DES・AES）の各モジュールの PysnmpCryptoError が
     False であること（cryptography を読めている）。落ちたときの手がかりに、
     そのモジュールが try の中で読む cryptography の部品を pysnmp のソース
@@ -85,8 +86,10 @@ CIPHER_MODULES = (
     ("3DES", "pysnmp.proto.secmod.eso.priv.des3"),
     ("AES-128/192/256", "pysnmp.proto.secmod.rfc3826.priv.aes"),
 )
-# CVE-2026-59885 を直した pyasn1 の版
-PYASN1_FIXED = (0, 6, 4)
+# 既知の脆弱性を直した pyasn1 の版。CVE-2026-59885（GHSA-8ppf-4f7h-5ppj）は
+# 0.6.4 で、細工した BER/CER/DER で CPU を使い切る 4 件（GHSA-fm9c-5rcf-2q5p・
+# GHSA-9m75-vc3g-4x39・GHSA-2qm8-x737-gmw5・GHSA-mm57-4v3p-rchx）は 0.6.5 で直った
+PYASN1_FIXED = (0, 6, 5)
 
 
 def _version_tuple(text):
@@ -251,12 +254,12 @@ class SnmpLibraryAvailableTest(unittest.TestCase):
                                       result.stderr.decode("utf-8", "replace")[-2000:]))
 
     def test_pyasn1_is_the_fixed_release(self):
-        """pyasn1 が CVE-2026-59885 の修正版（0.6.4）以上であること。"""
+        """pyasn1 が既知の脆弱性の修正版（0.6.5）以上であること。"""
         import pyasn1
         import pysnmp
         self.assertGreaterEqual(
             _version_tuple(pyasn1.__version__), PYASN1_FIXED,
-            "pyasn1 %s は GHSA-8ppf-4f7h-5ppj / CVE-2026-59885 の対象"
+            "pyasn1 %s は GHSA-fm9c-5rcf-2q5p ほか（0.6.5 で修正）の対象"
             "（pysnmp %s）" % (pyasn1.__version__, pysnmp.__version__))
 
 
